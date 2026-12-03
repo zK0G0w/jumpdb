@@ -81,7 +81,7 @@ jobs:
 
           - Apple Silicon 下载 jumpdb-darwin-arm64.tar.gz，Intel 下载 jumpdb-darwin-amd64.tar.gz。
           - Windows 64 位：x64（Intel/AMD）下载 jumpdb-windows-amd64.zip，ARM 下载 jumpdb-windows-arm64.zip。
-          - SHA256SUMS 用于校验压缩包，只能发现下载损坏，不能证明来源；每个包仅包含 jumpdb（Windows 为 jumpdb.exe）和 README.md。
+          - SHA256SUMS 用于校验压缩包，只能发现下载损坏，不能证明来源；每个包仅包含 jumpdb（Windows 为 jumpdb.exe）、README.md 和 MIT 许可证文件 LICENSE。
           - 未做 Developer ID 签名和公证，可能受 Gatekeeper 或企业安全策略拦截；Windows 版未做代码签名，可能受 SmartScreen 或企业安全策略拦截。
           - macOS 通过双架构原生 Go 测试、race、vet、build 和本机合成 CLI smoke；Windows 通过 amd64、arm64 原生 Go 测试、vet、build 与版本输出检查（race 仅 amd64）及 install.ps1 合成 smoke，不含 CLI smoke。
           - 合成验证不代表真实门户会话、代理握手或数据库登录已通过。

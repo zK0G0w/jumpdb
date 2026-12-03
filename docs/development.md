@@ -12,7 +12,7 @@
 | `cmd/jumpdb` | 入口：信号处理与退出码 |
 | `internal/cli` | `token set`、`connect`、`ui`、`version` 及帮助；不处理数据库协议 |
 | `internal/config` | 权限受限的本地配置、资源列表、资源 ID 解析 |
-| `internal/session` | 门户时间探测、会话申请、会话激活、HTTPS 信任链 |
+| `internal/session` | 门户时间探测、会话申请、激活与保活、HTTPS 信任链及请求窗口协调 |
 | `internal/secdb` | 连接参数解码（AES-128-CBC） |
 | `internal/tunnel` | 本机 TCP 隧道、代理握手与转发 |
 | `internal/ui` | 本地 Web 控制页（`go:embed` 原生前端） |
@@ -33,7 +33,7 @@ go vet ./...
 GOOS=darwin GOARCH=arm64 go build -o /tmp/jumpdb-darwin-arm64 ./cmd/jumpdb
 GOOS=darwin GOARCH=amd64 go build -o /tmp/jumpdb-darwin-amd64 ./cmd/jumpdb
 
-# Windows 交叉编译与测试编译（只证明能编译，不等于 Windows 上运行通过）
+# Windows 交叉平台静态检查；不执行测试，不等于 Windows 上运行通过
 GOOS=windows GOARCH=amd64 go vet ./...
 GOOS=windows GOARCH=arm64 go vet ./...
 

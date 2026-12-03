@@ -6,8 +6,15 @@
 
 - **已通过**：在真实环境（门户、代理、数据库或 GitHub 发布）中实际执行通过。
 - **仅合成验证**：只有合成数据、回环服务、CI 或工具静态检查的证据。
+- **部分通过**：只验证了该项的一部分，或仍有明确的未验证路径，详见备注。
 - **未验证**：尚无证据。
 - **已知边界**：已确认的行为差异或限制，详见备注。
+
+## 当前发布状态
+
+截至 2026-12-03，最新公开稳定版为 [`v0.3.1`](https://github.com/zK0G0w/jumpdb/releases/tag/v0.3.1)，对应提交 `99026fc`。[Release run `47064816223`](https://github.com/zK0G0w/jumpdb/actions/runs/47064816223) 的 macOS arm64 / amd64、Windows amd64 / arm64 四个原生检查 job 及发布 job 均成功，四个压缩包、`SHA256SUMS`、`install.sh` 和 `install.ps1` 已公开。
+
+该记录证明四个平台的合成检查与发布完成，不增加真实门户、数据库客户端或安装实测的验证范围。以下保留各项证据的原始版本与环境，不把历史实测归到新版本名下。
 
 ## 真实环境
 
@@ -49,10 +56,11 @@
 | 保活波形装饰 | 仅合成验证 | 2026-12-03，本机无头 Chrome 加合成状态接口：移除波形最右端的装饰光点，波形及圆形进度末端指针保留，无脚本错误 |
 | 实际二进制 smoke | 仅合成验证 | `scripts/smoke_cli.py`，内容见 [development.md](development.md#smoke_clipy)；不完成 HTTPS 会话成功流程 |
 | `install.sh` | 仅合成验证 | smoke 以假 `curl` 验证，覆盖范围见 [development.md](development.md#smoke_clipy)，在本机 macOS arm64 以 `/bin/sh` 运行通过。另在本机手工把 smoke 的解释器换成 `/bin/dash`、改用注入版本号的二进制各运行一次，均通过，这两项未写入脚本。`shellcheck` 未运行；Rosetta 下改装 arm64 的分支没有测试 |
-| 全量测试、race、vet、build、双架构构建 | 仅合成验证 | 2026-12-03，macOS arm64 本机通过 Go 全量测试、race、vet、build，以及注入 `v0.3.0` 的实际二进制版本检查与 CLI smoke；保活恢复测试调整为等待包含下次请求倒计时的完整状态后，UI 包 race 通过。此前 `v0.2.0` Release run `43168261119`（提交 `0c9d599`）已完成 macOS 与 Windows 四架构原生检查、版本注入及对应 smoke；本次版本的四架构发布验证以其 Release run 为准 |
+| 全量测试、race、vet、build、四架构构建 | 仅合成验证 | 2026-12-03，`v0.3.1` [Release run `47064816223`](https://github.com/zK0G0w/jumpdb/actions/runs/47064816223)（提交 `99026fc`）：macOS 与 Windows 四架构原生 Go 测试、vet、build、版本注入及对应 smoke 均通过；race 在 macOS 两架构和 Windows amd64 通过，Windows arm64 不支持 race。此前本机 macOS arm64 已通过全量测试、race、vet、build，以及注入 `v0.3.0` 的实际二进制版本检查与 CLI smoke |
 | 工作流配置 | 仅合成验证 | `actionlint v1.7.12`；本机执行构建步骤（分支与标签两种情况）、打包与校验命令；假 `gh` 验证稳定版与预发布、创建失败不继续公开、`install.sh` 作为资产上传 |
-| `v*` 标签发布与 Release 上传 | 已通过 | `v0.0.1`：Release run `41469960404`（2026-11-02），上传两个压缩包与 `SHA256SUMS` 并公开 | 版本注入与 `install.sh` 资产自 `v0.0.2` 起才有，发布结果以对应 run 为准 |
-| 从 Release 用 `install.sh` 实际安装 | 部分通过 | `v0.1.0-rc.1`（Release run `41552902687`）：本机 macOS arm64 以 `/bin/sh` 一键安装失败，报 `asset�: unbound variable`（全角标点紧跟变量，UTF-8 locale 下触发；smoke 当时在 C locale 下运行而漏检）。修复后用本地脚本加 `JUMPDB_VERSION=v0.1.0-rc.1` 安装该版本成功，`jumpdb version` 输出 `jumpdb v0.1.0-rc.1 (darwin/arm64)` | `rc.1` 的 `install.sh` 资产有此缺陷；修复版经 Release 一键安装尚未验证，amd64 未安装 |
+| MIT 许可与后续发布包 | 仅合成验证 | 2026-12-03，本机 macOS arm64：`LICENSE` 与 SPDX MIT 标准文本在替换版权信息、忽略空白后完全一致；Go test、race、vet、build 及 CLI smoke 通过。实际构建本机二进制和 Windows amd64 交叉编译二进制，本机生成 tar.gz / zip 并确认仅含可执行文件、README 和完整 LICENSE。更新后的两份工作流通过 `actionlint v1.7.12`；zip 由本机 `zip` 生成，未运行 Windows `Compress-Archive`，未触发新发布或修改历史资产 |
+| `v*` 标签发布与 Release 上传 | 已通过 | `v0.3.1` [Release run `47064816223`](https://github.com/zK0G0w/jumpdb/actions/runs/47064816223)（2026-12-03，提交 `99026fc`）成功公开四个架构压缩包、校验文件及两份安装脚本；`v0.3.0` run `47061234500` 也已成功。历史首次发布为 `v0.0.1` run `41469960404`，当时仅有 macOS 两个压缩包与校验文件 |
+| 从 Release 用 `install.sh` 实际安装 | 部分通过 | `v0.1.0-rc.1`（Release run `41552902687`）：本机 macOS arm64 以 `/bin/sh` 一键安装失败，报 `asset�: unbound variable`（全角标点紧跟变量，UTF-8 locale 下触发；smoke 当时在 C locale 下运行而漏检）。修复后用本地脚本加 `JUMPDB_VERSION=v0.1.0-rc.1` 安装该版本成功，`jumpdb version` 输出 `jumpdb v0.1.0-rc.1 (darwin/arm64)`。`rc.1` 的 `install.sh` 资产有此缺陷；修复版经 Release 一键安装尚未验证，amd64 未安装 |
 | Windows 支持（`terminal_windows.go`、`perm_windows.go`、`browser_windows.go`、`ci.yml` 的 `check-windows`） | 已通过 | 维护者 macOS 本机完成 `GOOS=windows` 的 `amd64`/`arm64` 静态检查与构建；CI run `43135095362` 在 Windows 双架构原生 runner 上通过合成检查；`v0.2.0` Release run `43168261119`（提交 `0c9d599`）成功发布。Windows 双架构实机录入、打开浏览器与真实登录见真实环境表；Windows 下不检查 `0600` 权限，保护依赖用户目录 ACL，且不运行 `smoke_cli.py`；`Ctrl+C` 取消未单独记录 |
 | `install.ps1` | 已通过 | 维护者补充确认通过快速安装脚本在 Windows 实机安装并正常运行，具体安装版本与架构未单独记录。CI run `43146538240`（提交 `9956c0c`）另在 `windows/amd64`、`windows/arm64` 上分别以 Windows PowerShell 5.1 与 PowerShell 7 执行合成 smoke，全部通过；`v0.2.0` 已包含该安装脚本。合成覆盖范围见 [development.md](development.md#smoke_install_windowsps1)；CI run `43142975259` 曾发现 PowerShell 5.1 下 `irm \| iex` 的编码问题，之后已改为纯 ASCII 英文提示；本次未重新执行真实安装 |
 | 通过 `curl` 安装后不触发 Gatekeeper 拦截 | 未验证 | 依据 `curl` 不写入隔离属性推断 |
@@ -65,7 +73,7 @@
 - 内置公开中间证书有效期至 2027-11-02 12:24:33 UTC，门户换证时需核验并更新证书、重新发布。
 - `internal/tunnel` 精确消费 7 字节 `success`；用户名超过 255 字节时拒绝握手；阶段回调只报告阶段及成功与否，不传原始错误。门户读写锁等待不能被 context 直接中断，停止单个隧道时可能等待另一隧道当前的门户请求或握手结束；生产门户请求和握手均有超时。Provider 不响应 context 或回调阻塞时，停止也会等待其退出；未穷尽所有失败与取消交错路径。
 - 仅支持 MySQL；其他数据库只有类型映射，不构成支持证据。
-- 控制页与 `token set` 保存时都先读磁盘再原子替换，同一瞬间保存时后写者生效。保存过资源列表或非默认主题的配置无法被旧版本读取。
+- 控制页与 `token set` 保存时都先读磁盘再原子替换，同一瞬间保存时后写者生效。不支持资源列表或主题字段的旧版本，会拒绝读取包含这些字段的配置。
 
 ## 排障结论
 

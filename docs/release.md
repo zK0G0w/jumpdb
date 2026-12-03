@@ -1,6 +1,6 @@
 # CI 与发布
 
-修改工作流、分发行为或 `install.sh` 前先读本文。
+修改工作流、分发行为或安装脚本前先读本文。面向用户的安装、升级和卸载说明见 [安装与维护](installation.md)。
 
 ## 工作流
 
@@ -19,11 +19,13 @@ CI 与发布共用 `.github/workflows/ci.yml`，新增的验证应放在这个�
 
 | 资产 | 说明 |
 |---|---|
-| `jumpdb-darwin-arm64.tar.gz`、`jumpdb-darwin-amd64.tar.gz` | 仅含可执行文件 `jumpdb` 与 `README.md`，不含配置、测试样本或凭据 |
-| `jumpdb-windows-amd64.zip`、`jumpdb-windows-arm64.zip` | 仅含 `jumpdb.exe` 与 `README.md`；可通过 `install.ps1` 安装，也可手动解压并配置 PATH |
+| `jumpdb-darwin-arm64.tar.gz`、`jumpdb-darwin-amd64.tar.gz` | 仅含可执行文件 `jumpdb`、`README.md` 和 `LICENSE`，不含配置、测试样本或凭据 |
+| `jumpdb-windows-amd64.zip`、`jumpdb-windows-arm64.zip` | 仅含 `jumpdb.exe`、`README.md` 和 `LICENSE`；可通过 `install.ps1` 安装，也可手动解压并配置 PATH |
 | `SHA256SUMS` | 四个压缩包的 SHA-256；只能发现下载损坏，不能证明来源 |
 | `install.sh` | macOS 一键安装脚本，不列入 `SHA256SUMS` |
 | `install.ps1` | Windows 一键安装脚本，不列入 `SHA256SUMS` |
+
+以上为当前打包规则。加入 MIT 许可证之前的历史发布包不含 `LICENSE`，本次不修改已发布资产。后续分发保留该文件中的版权及许可声明。
 
 Release 说明由 `release.yml` 生成，给出固定到本标签的安装命令，并链接到该标签的 README，不复制完整教程。macOS 产物没有 Developer ID 签名和公证，可能被 Gatekeeper 或企业策略拦截，Windows 产物没有代码签名，可能被 SmartScreen 拦截；不宣称 Go 二进制天然免拦截，签名与公证需要另外的分发身份。
 
@@ -65,8 +67,8 @@ rm -rf dist && mkdir -p dist
 for arch in arm64 amd64; do
   mkdir -p "dist/$arch"
   CGO_ENABLED=0 GOOS=darwin GOARCH=$arch go build -trimpath -o "dist/$arch/jumpdb" ./cmd/jumpdb
-  cp README.md "dist/$arch/README.md"
-  COPYFILE_DISABLE=1 tar -czf "dist/jumpdb-darwin-$arch.tar.gz" -C "dist/$arch" jumpdb README.md
+  cp README.md LICENSE "dist/$arch/"
+  COPYFILE_DISABLE=1 tar -czf "dist/jumpdb-darwin-$arch.tar.gz" -C "dist/$arch" jumpdb README.md LICENSE
 done
 (cd dist && shasum -a 256 jumpdb-darwin-arm64.tar.gz jumpdb-darwin-amd64.tar.gz > SHA256SUMS)
 ```

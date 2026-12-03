@@ -74,9 +74,9 @@ jobs:
       - name: 打包已验证的二进制
         run: |
           mkdir -p dist
-          cp README.md "$RUNNER_TEMP/package/README.md"
+          cp README.md LICENSE "$RUNNER_TEMP/package/"
           COPYFILE_DISABLE=1 tar -czf "dist/jumpdb-darwin-$EXPECTED_ARCH.tar.gz" \
-            -C "$RUNNER_TEMP/package" jumpdb README.md
+            -C "$RUNNER_TEMP/package" jumpdb README.md LICENSE
       - name: 保存构建产物
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -149,8 +149,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item README.md package/README.md
-          Compress-Archive -Path package/jumpdb.exe, package/README.md -DestinationPath "dist/jumpdb-windows-$env:EXPECTED_ARCH.zip"
+          Copy-Item README.md, LICENSE -Destination package
+          Compress-Archive -Path package/jumpdb.exe, package/README.md, package/LICENSE -DestinationPath "dist/jumpdb-windows-$env:EXPECTED_ARCH.zip"
       - name: 保存构建产物
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
