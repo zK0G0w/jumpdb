@@ -169,6 +169,7 @@ func TestErrorsAndCancellation(t *testing.T) {
 		want   error
 	}{
 		{"http", 503, `synthetic-password synthetic-token`, ErrHTTP},
+		{"unauthorized", http.StatusUnauthorized, `synthetic-password synthetic-token`, ErrUnauthorized},
 		{"business", 200, `{"code":901,"msg":"synthetic-password synthetic-token"}`, ErrBusiness},
 		{"clock-rejected", 200, `{"code":44,"heartCount":{"timestamp":1700000000000}}`, ErrBusiness},
 		{"invalid-json", 200, `synthetic-password synthetic-token`, ErrResponse},
@@ -341,5 +342,60 @@ func TestActivateProtocolAndErrors(t *testing.T) {
 	}
 	if err := client.Activate(context.Background(), ""); !errors.Is(err, ErrRequest) {
 		t.Fatal("空会话 ID 未在本地拒绝")
+	}
+}
+
+func TestKeepAlive(t *testing.T) {
+	var mutex sync.Mutex
+	var status int
+	var requests int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body struct {
+			B struct {
+				IDs []any `json:"ids"`
+			} `json:"b"`
+		}
+		cookie, err := request.Cookie("YAB_AUTH_TOKEN")
+		if json.NewDecoder(request.Body).Decode(&body) != nil || body.B.IDs == nil || len(body.B.IDs) != 0 || request.URL.Path != "/3.0/hostOpsService/loginResource" || err != nil || cookie.Value != "synthetic-token" || request.Header.Get("Nonce") == "" || request.Header.Get("Timestamp") == "" {
+			t.Error("保活请求必须是带 Token 与签名的空资源列表申请")
+		}
+		mutex.Lock()
+		defer mutex.Unlock()
+		requests++
+		if status != 0 {
+			writer.WriteHeader(status)
+			fmt.Fprint(writer, `synthetic-password synthetic-token`)
+			return
+		}
+		// 真实门户对空列表返回业务码 51 与空 data，保活不按业务码判定。
+		fmt.Fprint(writer, `{"code":51,"data":{},"heartCount":{"timestamp":1700000000000}}`)
+	}))
+	defer server.Close()
+	client, err := New(context.Background(), Options{Portal: server.URL, Token: "synthetic-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.KeepAlive(context.Background()); err != nil {
+		t.Fatalf("门户正常响应时保活应成功: %v", err)
+	}
+	for _, test := range []struct {
+		status int
+		want   error
+	}{{http.StatusUnauthorized, ErrUnauthorized}, {http.StatusServiceUnavailable, ErrHTTP}} {
+		mutex.Lock()
+		status = test.status
+		mutex.Unlock()
+		err := client.KeepAlive(context.Background())
+		if !errors.Is(err, test.want) || strings.Contains(err.Error(), "synthetic") || strings.Contains(Describe(err), "synthetic") {
+			t.Fatalf("保活错误分类不符或泄露内容: %v", err)
+		}
+	}
+	if !strings.Contains(Describe(ErrUnauthorized), "重新录入 Token") {
+		t.Fatal("401 应提示重新录入 Token")
+	}
+	mutex.Lock()
+	defer mutex.Unlock()
+	if requests != 4 {
+		t.Fatalf("探测与保活请求次数为 %d", requests)
 	}
 }

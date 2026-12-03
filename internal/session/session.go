@@ -25,17 +25,23 @@ import (
 )
 
 var (
-	ErrRequest  = errors.New("session: 请求失败")
-	ErrHTTP     = errors.New("session: HTTP 状态错误")
-	ErrTLS      = errors.New("session: TLS 证书校验失败")
-	ErrBusiness = errors.New("session: 业务请求被拒绝")
-	ErrResponse = errors.New("session: 响应格式错误")
+	ErrRequest = errors.New("session: 请求失败")
+	ErrHTTP    = errors.New("session: HTTP 状态错误")
+	// ErrUnauthorized 对应门户的 HTTP 401；真实门户对无效 Token 返回该状态。
+	ErrUnauthorized = errors.New("session: 门户拒绝授权")
+	ErrTLS          = errors.New("session: TLS 证书校验失败")
+	ErrBusiness     = errors.New("session: 业务请求被拒绝")
+	ErrResponse     = errors.New("session: 响应格式错误")
 )
 
 const (
 	saltChars    = "ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678"
 	loginPath    = "/3.0/hostOpsService/loginResource"
 	activatePath = "/3.0/hostOpsService/checkSSOTool"
+
+	// KeepAliveInterval 是隧道运行期间保活请求的间隔。门户按空闲时长让 Token 失效，
+	// 维护者实测空闲 40 分钟仍有效，取 10 分钟留足余量。
+	KeepAliveInterval = 10 * time.Minute
 )
 
 // Options 是调用方提供的门户地址、授权和数据库解密密钥。
@@ -154,6 +160,13 @@ func (client *Client) Activate(ctx context.Context, sessionID string) error {
 		return ErrBusiness
 	}
 	return nil
+}
+
+// KeepAlive 以空资源列表请求门户，刷新 Token 的空闲计时；不申请资源会话。
+// 真实门户对空列表返回业务码 51 且 data 为空，其语义未知，因此只要求 HTTP 成功且响应为 JSON，不按业务码判定。
+func (client *Client) KeepAlive(ctx context.Context) error {
+	_, err := client.signedPost(ctx, loginPath, loginBody([]ResourceID{}))
+	return err
 }
 
 // signedPost 以校准后的时间戳和随机 nonce 请求门户，并用响应中的服务器时间更新偏差。
@@ -275,6 +288,9 @@ func (client *Client) post(ctx context.Context, path string, payload any, timest
 		return response{}, ErrRequest
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		return response{}, ErrUnauthorized
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return response{}, fmt.Errorf("%w: %d", ErrHTTP, res.StatusCode)
 	}
@@ -300,6 +316,8 @@ func Describe(err error) string {
 	switch {
 	case errors.Is(err, ErrTLS):
 		return "TLS 证书校验失败，请检查证书链、主机名及有效期"
+	case errors.Is(err, ErrUnauthorized):
+		return "Token 无效或已失效，请在网页重新登录后重新录入 Token"
 	case errors.Is(err, ErrBusiness):
 		return "门户拒绝请求，请检查 Token、资源 ID 和权限；不会自动续期或重试"
 	case errors.Is(err, ErrHTTP):

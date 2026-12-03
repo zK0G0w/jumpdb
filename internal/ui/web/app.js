@@ -11,6 +11,8 @@ const labels = {
   // stopped 涵盖手动停止、因其他连接失败而停止隧道及控制页退出。
   reason: { client: "客户端关闭", upstream: "上游关闭", stopped: "隧道停止" },
   failureStage: { config: "本地配置", probe: "门户探测", initial: "初始会话", listen: "本地监听", session: "会话申请", dial: "代理连接", activate: "会话激活", handshake: "代理握手" },
+  keepAlive: { waiting: "待命", active: "正常", failed: "重试中", off: "已停止" },
+  keepAliveClass: { waiting: "", active: "ok", failed: "warn", off: "" },
 };
 
 // 这些阶段失败通常与 Token 有关，失败卡片提供跳转到 Token 更新的入口。
@@ -19,6 +21,7 @@ const tokenStages = new Set(["probe", "initial", "session", "activate"]);
 const ui = {
   state: null,
   configSignature: "",
+  entered: new Set(),
   reconfigure: false,
   passwords: new Map(),
   openLogs: new Set(),
@@ -126,6 +129,22 @@ function formatTime(value) {
   return new Date(value).toLocaleTimeString("zh-CN", { hour12: false });
 }
 
+function formatClock(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function formatRate(bytesPerSecond) {
+  if (!(bytesPerSecond >= 1)) return "0 B/s";
+  return `${formatBytes(Math.round(bytesPerSecond))}/s`;
+}
+
+function runningTunnels() {
+  return (ui.state?.tunnels || []).filter((tunnel) => ["starting", "listening", "stopping"].includes(tunnel.status));
+}
+
 function anyTunnelRunning() {
   return (ui.state?.tunnels || []).some((tunnel) => ["starting", "listening", "stopping"].includes(tunnel.status));
 }
@@ -164,6 +183,8 @@ function render() {
     renderConfig();
   }
   renderResources();
+  renderOverview();
+  renderKeepAlive();
   renderTunnels();
 }
 
@@ -343,6 +364,228 @@ function renderResources() {
     h("tbody", {}, rows))));
 }
 
+// setStat 只在数值变化时重放一次闪烁，轮询本身不产生动效。
+function setStat(id, value) {
+  const element = document.getElementById(id);
+  const text = String(value);
+  if (element.textContent === text) return;
+  element.textContent = text;
+  element.classList.remove("tick");
+  void element.offsetWidth;
+  element.classList.add("tick");
+}
+
+const traffic = { last: null, points: Array(28).fill(0) };
+
+function sparkPath(points, height, width) {
+  if (points.length < 2) return "";
+  const max = Math.max(1, ...points);
+  return points.map((value, index) => `${index ? "L" : "M"}${(index * width / (points.length - 1)).toFixed(1)},${(height - value / max * (height - 4)).toFixed(1)}`).join(" ");
+}
+
+// renderOverview 汇总运行中的隧道与流量；速率按相邻两次采样的字节差计算。
+function renderOverview() {
+  const tunnels = ui.state?.tunnels || [];
+  const running = runningTunnels();
+  const active = tunnels.reduce((total, tunnel) => total + (tunnel.active || 0), 0);
+  setStat("ov-tunnels", running.length);
+  setStat("ov-conns", active);
+  document.getElementById("ov-tunnels-sub").textContent = running.length === tunnels.length
+    ? `共 ${tunnels.length} 个`
+    : `共 ${tunnels.length} 个，已停止 ${tunnels.length - running.length} 个`;
+
+  let up = 0;
+  let down = 0;
+  for (const tunnel of tunnels) {
+    for (const connection of tunnel.connections || []) {
+      up += connection.up;
+      down += connection.down;
+    }
+  }
+  const now = Date.now();
+  let downRate = 0;
+  let upRate = 0;
+  if (traffic.last && now > traffic.last.at) {
+    const seconds = (now - traffic.last.at) / 1000;
+    downRate = Math.max(0, (down - traffic.last.down) / seconds);
+    upRate = Math.max(0, (up - traffic.last.up) / seconds);
+  }
+  traffic.last = { at: now, up, down };
+  traffic.points.push(downRate);
+  traffic.points.shift();
+  document.getElementById("ov-down").textContent = `↓ ${formatRate(downRate)}`;
+  document.getElementById("ov-up").textContent = `↑ ${formatRate(upRate)}`;
+  const line = sparkPath(traffic.points, 34, 84);
+  document.getElementById("spark-down").setAttribute("d", line);
+  document.getElementById("spark-fill").setAttribute("d", line ? `${line} L84,34 L0,34 Z` : "");
+
+  let successes = 0;
+  let failed = 0;
+  let last = null;
+  for (const tunnel of running) {
+    successes += tunnel.keepAlive?.successes || 0;
+    if (tunnel.keepAlive?.state === "failed") failed++;
+    const at = tunnel.keepAlive?.last;
+    if (at && (!last || at > last)) last = at;
+  }
+  setStat("ov-ka", successes);
+  const cell = document.getElementById("ov-ka-cell");
+  cell.classList.toggle("warn", failed > 0);
+  document.getElementById("ov-ka-sub").textContent = running.length === 0
+    ? "无运行中的隧道"
+    : failed > 0 ? `${failed} 个隧道正在重试` : last ? `上次 ${formatTime(last)}` : "等待首次请求";
+}
+
+// tracePath 把心跳结果画成方波：成功在上，失败在下；成功与失败分批绘制以分别着色。
+function tracePath(beats, ok, width, height) {
+  const step = width / 24;
+  const mid = height / 2;
+  const top = ok ? height * 0.22 : height * 0.62;
+  return beats.map((value, index) => {
+    if (value !== ok) return "";
+    const x = index * step + step * 0.15;
+    return `M${x.toFixed(1)},${mid} V${top} H${(x + step * 0.55).toFixed(1)} V${mid}`;
+  }).filter(Boolean).join(" ");
+}
+
+const keepAliveRows = new Map();
+const keepAliveBeats = new Map();
+
+function svgElement(name, attributes) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+  return element;
+}
+
+function buildKeepAliveRow(tunnel) {
+  const arc = svgElement("circle", { class: "ka-arc", cx: 38, cy: 38, r: 30, transform: "rotate(-90 38 38)" });
+  const head = svgElement("circle", { class: "ka-head", r: 2.6 });
+  const ring = svgElement("svg", { viewBox: "0 0 76 76", "aria-hidden": "true" });
+  ring.append(
+    svgElement("circle", { class: "ka-orbit", cx: 38, cy: 38, r: 33 }),
+    svgElement("circle", { class: "ka-track", cx: 38, cy: 38, r: 30 }),
+    arc, head,
+  );
+  const time = h("span", { class: "ka-time" }, "--:--");
+  const state = h("span", { class: "pill" }, labels.keepAlive.waiting);
+  const successes = h("dd", {}, "0");
+  const failures = h("dd", {}, "0");
+  const last = h("dd", {}, "—");
+  const beatOk = svgElement("path", { class: "ka-beat ok", d: "" });
+  const beatFail = svgElement("path", { class: "ka-beat fail", d: "" });
+  const base = svgElement("path", { class: "ka-base", d: "M0,28 H100" });
+  const trace = svgElement("svg", { viewBox: "0 0 100 56", preserveAspectRatio: "none", "aria-hidden": "true" });
+  trace.append(base, beatOk, beatFail);
+  const root = h("div", { class: "ka", "data-state": tunnel.keepAlive?.state || "waiting" },
+    h("div", { class: "ka-top" },
+      h("h4", {}, tunnel.resource.name || `资源 ${tunnel.resource.id}`),
+      h("span", { class: "mono hint" }, `${tunnel.host}:${tunnel.port}`),
+      h("span", { class: "spacer" }),
+      state),
+    h("div", { class: "ka-main" },
+      h("div", { class: "ka-ring" }, ring,
+        h("div", { class: "ka-count" }, time, h("span", { class: "ka-cap" }, "下次")),
+        h("span", { class: "ka-ripple" })),
+      h("div", { class: "ka-trace" }, trace,
+        h("span", { class: "ka-cursor" }),
+        h("span", { class: "ka-sweep" })),
+      h("dl", { class: "ka-stats" },
+        h("div", {}, h("dt", {}, "成功"), successes),
+        h("div", {}, h("dt", {}, "失败"), failures),
+        h("div", {}, h("dt", {}, "上次"), last))));
+  return { root, arc, head, time, state, successes, failures, last, beatOk, beatFail, trace };
+}
+
+function updateKeepAliveRow(row, tunnel) {
+  const keep = tunnel.keepAlive || { state: "waiting", intervalMs: 600000, nextInMs: 0, successes: 0, failures: 0 };
+  const state = keep.state || "waiting";
+  row.root.dataset.state = state;
+  row.state.textContent = labels.keepAlive[state] || state;
+  row.state.className = `pill ${labels.keepAliveClass[state] || ""}`;
+  const total = Math.max(1, keep.intervalMs || 0);
+  const remaining = Math.min(total, Math.max(0, keep.nextInMs || 0));
+  const progress = state === "off" ? 0 : remaining / total;
+  const radius = 30;
+  const circumference = 2 * Math.PI * radius;
+  row.arc.setAttribute("stroke-dasharray", circumference.toFixed(1));
+  row.arc.setAttribute("stroke-dashoffset", (circumference * (1 - progress)).toFixed(1));
+  const angle = (progress * 360 - 90) * Math.PI / 180;
+  row.head.setAttribute("cx", (38 + radius * Math.cos(angle)).toFixed(1));
+  row.head.setAttribute("cy", (38 + radius * Math.sin(angle)).toFixed(1));
+  row.time.textContent = formatClock(remaining);
+  // 剩余不足 6 秒时让倒计时闪烁，提示即将发出下一次请求。
+  row.root.classList.toggle("due", state === "active" && remaining < 6000);
+  row.successes.textContent = String(keep.successes || 0);
+  row.failures.textContent = String(keep.failures || 0);
+  row.failures.className = keep.failures ? "bad-text" : "";
+  row.last.textContent = keep.last ? formatTime(keep.last) : "—";
+  // 心跳记录只保存在页面内：首次渲染只对齐计数，之后每新增一次成功或失败画一个方波。
+  const seen = keepAliveBeats.get(tunnel.id) || { successes: keep.successes || 0, failures: keep.failures || 0, beats: [] };
+  const added = (keep.successes || 0) - seen.successes;
+  const failed = (keep.failures || 0) - seen.failures;
+  if (added > 0 || failed > 0) {
+    seen.beats.push(!(failed > 0));
+    if (seen.beats.length > 24) seen.beats.shift();
+    seen.successes = keep.successes || 0;
+    seen.failures = keep.failures || 0;
+    paintTrace(row, seen);
+    const fresh = failed > 0 ? row.beatFail : row.beatOk;
+    fresh.setAttribute("class", `ka-beat ${failed > 0 ? "fail" : "ok"} fresh`);
+    row.root.classList.remove("beat-ok", "beat-fail");
+    void row.root.offsetWidth;
+    row.root.classList.add(failed > 0 ? "beat-fail" : "beat-ok");
+    clearTimeout(seen.timer);
+    seen.timer = setTimeout(() => {
+      fresh.setAttribute("class", `ka-beat ${failed > 0 ? "fail" : "ok"}`);
+      row.root.classList.remove("beat-ok", "beat-fail");
+    }, 900);
+  } else if (seen.beats.length === 0 && (keep.successes || 0) + (keep.failures || 0) > 0) {
+    // 页面打开时已有历史：按计数近似补画（成功在前、失败在后），避免区域空白。
+    seen.beats = [
+      ...Array(Math.min(keep.successes || 0, 24)).fill(true),
+      ...Array(Math.min(keep.failures || 0, Math.max(0, 24 - (keep.successes || 0)))).fill(false),
+    ];
+    paintTrace(row, seen);
+  }
+  seen.successes = Math.max(seen.successes, keep.successes || 0);
+  seen.failures = Math.max(seen.failures, keep.failures || 0);
+  keepAliveBeats.set(tunnel.id, seen);
+}
+
+// paintTrace 分别刷新成功与失败两条波形。
+function paintTrace(row, seen) {
+  row.beatOk.setAttribute("d", tracePath(seen.beats, true, 100, 56));
+  row.beatFail.setAttribute("d", tracePath(seen.beats, false, 100, 56));
+}
+
+function renderKeepAlive() {
+  const section = document.getElementById("keepalive");
+  const root = document.getElementById("ka-rows");
+  const running = runningTunnels();
+  const ids = new Set(running.map((tunnel) => tunnel.id));
+  for (const [id, row] of keepAliveRows) {
+    if (!ids.has(id)) {
+      row.root.remove();
+      keepAliveRows.delete(id);
+      keepAliveBeats.delete(id);
+    }
+  }
+  section.hidden = running.length === 0;
+  if (running.length === 0) return;
+  for (const tunnel of running) {
+    let row = keepAliveRows.get(tunnel.id);
+    if (!row) {
+      row = buildKeepAliveRow(tunnel);
+      keepAliveRows.set(tunnel.id, row);
+      root.append(row.root);
+      // 新出现的行用一次入场动效提示，后续轮询不再重放。
+      row.root.classList.add("enter");
+      setTimeout(() => row.root.classList.remove("enter"), 700);
+    }
+    updateKeepAliveRow(row, tunnel);
+  }
+}
+
 function renderTunnels() {
   const root = document.getElementById("tunnels");
   const tunnels = ui.state.tunnels || [];
@@ -364,7 +607,9 @@ function renderTunnels() {
 
 function tunnelCard(tunnel) {
   const running = ["starting", "listening"].includes(tunnel.status);
-  return h("div", { class: "tunnel" },
+  const enter = !ui.entered.has(tunnel.id);
+  ui.entered.add(tunnel.id);
+  return h("div", { class: `tunnel${enter ? " enter" : ""}`, "data-status": tunnel.status },
     h("div", { class: "tunnel-head" },
       h("h3", {}, tunnel.resource.name || `资源 ${tunnel.resource.id}`),
       h("span", { class: `pill ${labels.tunnelClass[tunnel.status] || ""}` }, labels.tunnel[tunnel.status] || tunnel.status),
@@ -415,18 +660,22 @@ function failure(tunnel) {
   const stage = labels.failureStage[tunnel.failureStage] || tunnel.failureStage;
   return h("div", { class: "failure" },
     h("span", { class: "text" }, `失败阶段：${stage}。${tunnel.failure}`),
-    tokenStages.has(tunnel.failureStage) && h("button", {
-      class: "btn sm",
-      onclick: () => {
-        const input = document.getElementById("token-input");
-        if (input) {
-          input.scrollIntoView({ block: "center" });
-          input.focus();
-        } else {
-          notify("请先在配置区完成配置或取消重新配置", false);
-        }
-      },
-    }, "更新 Token"));
+    tokenStages.has(tunnel.failureStage) && tokenButton());
+}
+
+function tokenButton() {
+  return h("button", {
+    class: "btn sm",
+    onclick: () => {
+      const input = document.getElementById("token-input");
+      if (input) {
+        input.scrollIntoView({ block: "center" });
+        input.focus();
+      } else {
+        notify("请先在配置区完成配置或取消重新配置", false);
+      }
+    },
+  }, "更新 Token");
 }
 
 const connectionClass = { connecting: "warn", active: "ok", closed: "", failed: "bad" };
@@ -442,7 +691,9 @@ function connections(tunnel) {
     h("tbody", {}, list.map((connection) => h("tr", {},
       h("td", { class: "num muted" }, connection.id),
       h("td", { class: "num" }, formatTime(connection.accepted)),
-      h("td", {}, h("span", { class: `pill ${connectionClass[connection.status] || ""}` }, labels.connection[connection.status] || connection.status)),
+      h("td", {}, h("span", { class: `pill ${connectionClass[connection.status] || ""}` }, labels.connection[connection.status] || connection.status,
+        connection.status === "active" && h("span", { class: "eq", "aria-hidden": "true" },
+          h("i"), h("i"), h("i")))),
       h("td", {}, connection.stages.map((stage) => labels.stage[stage] || stage).join(" → ") || "—"),
       h("td", { class: "num" }, formatDuration(connection.durationMs)),
       h("td", { class: "num" }, formatBytes(connection.up)),

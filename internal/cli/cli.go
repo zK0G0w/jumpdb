@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zK0G0w/jumpdb/internal/config"
 	"github.com/zK0G0w/jumpdb/internal/secdb"
@@ -75,6 +76,7 @@ const connectUsage = `用法：
 说明：
   监听、会话申请和代理握手分别报告；握手成功不代表数据库登录成功。
   每个客户端连接重新申请会话；任一连接建立失败会停止整个隧道并退出 1。
+  运行期间每 10 分钟请求一次门户，避免 Token 因空闲失效；Token 已失效时提示重新录入。
 
 退出码：0 正常结束或取消；1 运行失败；2 参数错误。
 `
@@ -110,6 +112,7 @@ var helpTopics = map[string]string{
 type sessionClient interface {
 	Login(context.Context, session.ResourceID) (secdb.Params, error)
 	Activate(context.Context, string) error
+	KeepAlive(context.Context) error
 }
 
 type application struct {
@@ -122,6 +125,8 @@ type application struct {
 	proxyPort      int
 	newSession     func(context.Context, session.Options) (sessionClient, error)
 	openBrowser    func(string) error
+	// keepAliveInterval 为 0 时使用 session.KeepAliveInterval，测试注入较短间隔。
+	keepAliveInterval time.Duration
 }
 
 // Run 执行命令并返回退出码；ctx 取消时释放监听器和活跃连接。
@@ -340,7 +345,16 @@ func (app *application) connect(ctx context.Context, resource session.ResourceID
 	}
 	fmt.Fprintln(app.out, "等待客户端连接；每条连接另行申请会话，凭据可能变化。代理握手成功不代表数据库登录成功。Ctrl+C 停止。")
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	kept := make(chan struct{})
+	go func() {
+		defer close(kept)
+		app.keepAlive(ctx, client)
+	}()
+	// 返回前先停止保活并等待其退出，保活提示不会晚于退出信息输出。
+	defer func() {
+		cancel()
+		<-kept
+	}()
 	var mutex sync.Mutex
 	var failure error
 	err = tunnel.Serve(ctx, listener, tunnel.Config{
@@ -377,6 +391,36 @@ func (app *application) connect(ctx context.Context, resource session.ResourceID
 		return errors.New("本地隧道停止：监听失败")
 	}
 	return nil
+}
+
+// keepAlive 在隧道运行期间定时请求门户，避免 Token 因空闲失效。
+// connect 启动后不重读 Token，Token 一旦失效便无法恢复，因此提示后停止保活；其他失败下个周期重试。
+// 不因保活失败停止隧道：已建立的连接不依赖 Token，可继续使用。
+func (app *application) keepAlive(ctx context.Context, client sessionClient) {
+	interval := app.keepAliveInterval
+	if interval <= 0 {
+		interval = session.KeepAliveInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		err := client.KeepAlive(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, session.ErrUnauthorized) {
+			fmt.Fprintln(app.errOut, "Token 保活失败："+session.Describe(err)+"；已停止保活，新连接将失败，录入后请重启 connect。")
+			return
+		}
+		if err != nil {
+			fmt.Fprintln(app.errOut, "Token 保活失败："+session.Describe(err)+"；下个周期重试。")
+		}
+	}
 }
 
 func (app *application) serveUI(ctx context.Context, open bool) error {

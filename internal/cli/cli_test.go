@@ -607,6 +607,8 @@ func (login loginFunc) Login(ctx context.Context, id session.ResourceID) (secdb.
 
 func (loginFunc) Activate(context.Context, string) error { return nil }
 
+func (loginFunc) KeepAlive(context.Context) error { return nil }
+
 // handshakeFor 按协议构造代理握手：长度字节是用户名的字节数。
 func handshakeFor(params secdb.Params) string {
 	return "yabP" + params.SessionID + string([]byte{byte(len(params.Username))}) + params.Username
@@ -736,6 +738,71 @@ func TestUICommandPrintsTokenAddressAndStopsOnCancel(t *testing.T) {
 		}
 		if strings.Contains(output.String(), fixtureConfig().Token) {
 			t.Fatal("输出泄露 Token")
+		}
+	}
+}
+
+// keepAliveClient 依次返回预设的保活结果，用尽后返回最后一项。
+type keepAliveClient struct {
+	loginFunc
+	mutex   sync.Mutex
+	results []error
+	calls   int
+}
+
+func (client *keepAliveClient) KeepAlive(context.Context) error {
+	client.mutex.Lock()
+	defer client.mutex.Unlock()
+	client.calls++
+	return client.results[min(client.calls, len(client.results))-1]
+}
+
+func (client *keepAliveClient) count() int {
+	client.mutex.Lock()
+	defer client.mutex.Unlock()
+	return client.calls
+}
+
+func TestConnectKeepAliveRetriesAndStopsWhenTokenRejected(t *testing.T) {
+	app, output, path := testApp(t)
+	if err := config.Save(path, fixtureConfig()); err != nil {
+		t.Fatal(err)
+	}
+	params := secdb.Params{Type: "MySQL", YxzIP: "127.0.0.1", SessionID: "fixture-session", Username: "user", Password: "fixture-password"}
+	client := &keepAliveClient{
+		loginFunc: func(context.Context, session.ResourceID) (secdb.Params, error) { return params, nil },
+		results:   []error{nil, session.ErrHTTP, nil, session.ErrUnauthorized},
+	}
+	app.newSession = func(context.Context, session.Options) (sessionClient, error) { return client, nil }
+	app.keepAliveInterval = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() {
+		done <- app.run(ctx, []string{"connect", "--id", "856", "--port", strconv.Itoa(availablePort(t))})
+	}()
+	waitFor(t, func() bool { return strings.Contains(output.String(), "已停止保活") })
+	if !strings.Contains(output.String(), "下个周期重试") || !strings.Contains(output.String(), "重新录入 Token") {
+		t.Fatal("保活失败提示不完整")
+	}
+	// Token 失效后 connect 无法恢复，应停止保活但不停止隧道，已建立的连接可继续使用。
+	calls := client.count()
+	time.Sleep(50 * time.Millisecond)
+	if client.count() != calls || calls != 4 {
+		t.Fatalf("Token 失效后仍在保活，共 %d 次", client.count())
+	}
+	select {
+	case <-done:
+		t.Fatal("保活失败不应停止隧道")
+	default:
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Fatalf("取消后退出码为 %d", code)
+	}
+	for _, secret := range []string{fixtureConfig().Token, params.SessionID, params.Password} {
+		if strings.Contains(output.String(), secret) {
+			t.Fatal("输出泄露凭据")
 		}
 	}
 }

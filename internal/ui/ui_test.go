@@ -386,3 +386,50 @@ func TestActivationUsesTheClientThatIssuedTheSession(t *testing.T) {
 		t.Fatalf("激活使用的客户端不正确：%d 次", len(got))
 	}
 }
+
+func TestKeepAliveUsesLatestTokenAndWarnsUntilRecovered(t *testing.T) {
+	h := startWith(t, true, 10*time.Millisecond)
+	port := availablePort(t)
+	id := h.startTunnel(port)
+	h.waitTunnel(id, func(view tunnelView) bool { return view.Status == "listening" })
+
+	// 门户拒绝当前 Token：隧道继续运行，只显示提示。
+	h.portal.reject(fixtureConfig().Token)
+	warned := h.waitTunnel(id, func(view tunnelView) bool { return view.KeepAlive.State == "failed" })
+	if warned.Status != "listening" || !strings.Contains(warned.KeepAlive.Message, "重新录入 Token") || warned.KeepAlive.Failures == 0 {
+		t.Fatalf("保活失败状态不正确：%s %+v", warned.Status, warned.KeepAlive)
+	}
+	_, raw := h.state()
+	assertNoSecrets(t, raw)
+	dialTunnel(t, port)
+
+	// 在页面更新 Token 后，保活改用磁盘上的新 Token，成功后清除提示。
+	if status, _ := h.post("/api/config", map[string]any{"token": "fixture-page-token"}); status != http.StatusOK {
+		t.Fatal("更新 Token 失败")
+	}
+	recovered := h.waitTunnel(id, func(view tunnelView) bool { return view.KeepAlive.State == "active" && view.Status == "listening" })
+	if recovered.KeepAlive.Successes == 0 || recovered.KeepAlive.Message != "" || recovered.KeepAlive.NextInMs <= 0 {
+		t.Fatalf("保活恢复后状态不正确：%+v", recovered.KeepAlive)
+	}
+	tokens := h.portal.keepAliveTokens()
+	if tokens[0] != fixtureConfig().Token || tokens[len(tokens)-1] != "fixture-page-token" {
+		t.Fatal("保活未使用磁盘上的最新 Token")
+	}
+
+	// 隧道停止后不再保活。
+	h.portal.reject("fixture-page-token")
+	h.waitTunnel(id, func(view tunnelView) bool { return view.KeepAlive.State == "failed" })
+	if status, _ := h.post("/api/tunnels/stop", map[string]any{"id": id}); status != http.StatusOK {
+		t.Fatal("停止隧道失败")
+	}
+	stopped := h.waitTunnel(id, func(view tunnelView) bool { return view.Status == "stopped" })
+	if stopped.KeepAlive.State != "off" || stopped.KeepAlive.Message != "" || stopped.KeepAlive.NextInMs != 0 {
+		t.Fatalf("隧道停止后未重置保活状态：%+v", stopped.KeepAlive)
+	}
+	count := len(h.portal.keepAliveTokens())
+	time.Sleep(50 * time.Millisecond)
+	if len(h.portal.keepAliveTokens()) != count {
+		t.Fatal("隧道停止后仍在保活")
+	}
+	assertReleased(t, port)
+}

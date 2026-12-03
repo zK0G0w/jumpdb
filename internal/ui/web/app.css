@@ -1,27 +1,33 @@
 /* 配色以 light-dark() 定义：data-theme 只切换 color-scheme，system 时跟随系统偏好。 */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f6f6f7, #0b0b0d);
-  --surface: light-dark(#ffffff, #141417);
-  --surface-2: light-dark(#f4f4f5, #1c1c20);
-  --surface-3: light-dark(#ebebed, #26262b);
-  --border: light-dark(#e4e4e7, #26262b);
-  --border-strong: light-dark(#d4d4d8, #3a3a41);
-  --text: light-dark(#18181b, #f4f4f5);
-  --muted: light-dark(#71717a, #a1a1aa);
-  --faint: light-dark(#a1a1aa, #71717a);
-  --accent: light-dark(#2563eb, #3b82f6);
-  --accent-hover: light-dark(#1d4ed8, #60a5fa);
-  --accent-soft: light-dark(#eff4ff, #172036);
-  --ok: light-dark(#15803d, #4ade80);
-  --ok-soft: light-dark(#ecfdf3, #10261a);
+  --bg: light-dark(#edf1f6, #070b11);
+  --surface: light-dark(#ffffff, #0d131b);
+  --surface-2: light-dark(#f3f6fa, #121a24);
+  --surface-3: light-dark(#e6ebf2, #1a2431);
+  --border: light-dark(#dbe1ea, #1c2734);
+  --border-strong: light-dark(#c7d0dd, #2c3a4b);
+  --text: light-dark(#0f1a2b, #e4ebf4);
+  --muted: light-dark(#566176, #8d9bb0);
+  --faint: light-dark(#8591a6, #5d6b80);
+  --accent: light-dark(#0e7490, #22d3ee);
+  --accent-hover: light-dark(#155e75, #67e8f9);
+  --accent-soft: light-dark(#e3f4f8, #0c2430);
+  --on-accent: light-dark(#ffffff, #04161c);
+  /* 信号色只用于实时状态：保活、监听、转发中。 */
+  --signal: light-dark(#0891b2, #22d3ee);
+  --glow: light-dark(rgb(8 145 178 / 26%), rgb(34 211 238 / 30%));
+  --grid: light-dark(rgb(15 26 43 / 5%), rgb(148 163 184 / 6%));
+  --ok: light-dark(#047857, #34d399);
+  --ok-soft: light-dark(#e6f7f0, #0c2620);
   --warn: light-dark(#b45309, #fbbf24);
-  --warn-soft: light-dark(#fff7e6, #2a2111);
-  --bad: light-dark(#dc2626, #f87171);
-  --bad-soft: light-dark(#fef2f2, #2c1517);
-  --shadow: light-dark(rgb(16 24 40 / 6%), rgb(0 0 0 / 40%));
+  --warn-soft: light-dark(#fff6e3, #2a2111);
+  --bad: light-dark(#dc2626, #fb7185);
+  --bad-soft: light-dark(#fef0f0, #2c1519);
+  --shadow: light-dark(rgb(16 24 40 / 7%), rgb(0 0 0 / 45%));
   --radius: 12px;
   --radius-sm: 8px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   accent-color: var(--accent);
 }
@@ -38,6 +44,23 @@ body {
   color: var(--text);
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color .4s, color .4s;
+}
+
+/* 环境层：网格加两团缓慢漂移的光晕。周期都是 --ph 时钟（14400ms）的约数，页面内所有循环动画共用同一节拍。 */
+body::before, body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+body::before {
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 0%, transparent 75%);
+}
+body::after {
+  background:
+    radial-gradient(500px 320px at 15% 0%, var(--glow), transparent 70%),
+    radial-gradient(420px 300px at 90% 10%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%);
+  opacity: .55;
+  animation: drift 28800ms ease-in-out infinite alternate;
+  animation-delay: var(--ph, 0ms);
 }
 
 h1, h2, h3, p { margin: 0; }
@@ -64,9 +87,10 @@ h1, h2, h3, p { margin: 0; }
 
 .brand { display: flex; align-items: center; gap: 10px; }
 
-.brand-mark { display: block; width: 24px; height: 24px; }
+.brand-mark { display: block; width: 24px; height: 24px; border-radius: 7px; animation: breathe 4800ms ease-in-out infinite; animation-delay: var(--ph, 0ms); }
 
-.brand-name { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+.brand-name { font: 700 16px/1 var(--mono); letter-spacing: -0.02em; }
+.brand-name::after { content: "_"; margin-left: 1px; color: var(--signal); animation: blink 1200ms steps(1) infinite; animation-delay: var(--ph, 0ms); }
 .brand-sub { color: var(--muted); font-size: 13px; padding-left: 10px; border-left: 1px solid var(--border-strong); }
 
 .topbar-actions { display: flex; align-items: center; gap: 12px; }
@@ -89,8 +113,17 @@ main {
   overflow: hidden;
 }
 
+.reveal { animation: rise 700ms var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms); }
+main > :nth-child(2) { --i: 1; }
+main > :nth-child(3) { --i: 2; }
+main > :nth-child(4) { --i: 3; }
+
+.card { transition: background-color .4s, border-color .4s, box-shadow .25s; }
+.card:hover { box-shadow: 0 1px 2px var(--shadow), 0 8px 28px var(--shadow); }
+
 .card-head { padding: 18px 20px 0; }
-.card-head h2 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.card-head h2 { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.card-head h2::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: linear-gradient(180deg, var(--signal), color-mix(in srgb, var(--signal) 20%, transparent)); }
 .card-head p { margin-top: 2px; color: var(--muted); font-size: 13px; }
 .card-body { padding: 16px 20px 20px; }
 
@@ -120,6 +153,7 @@ main {
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.ok::before, .pill.warn::before { animation: pulse 2400ms ease-out infinite; animation-delay: var(--ph, 0ms); }
 
 /* 主题分段切换 */
 .segmented {
@@ -167,13 +201,19 @@ main {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color .15s, border-color .15s, color .15s;
+  position: relative;
+  overflow: hidden;
+  transition: background-color .15s, border-color .15s, color .15s, transform .12s, box-shadow .2s;
 }
 
 .btn:hover:not(:disabled) { background: var(--surface-2); }
+.btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: 0 0 0 3px var(--glow), 0 4px 14px var(--glow); }
+/* 悬停时一道高光扫过主按钮 */
+.btn.primary::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 35%) 50%, transparent 65%); transform: translateX(-120%); pointer-events: none; }
+.btn.primary:hover:not(:disabled)::after { transform: translateX(120%); transition: transform .7s var(--ease); }
 .btn.danger { color: var(--bad); }
 .btn.danger:hover:not(:disabled) { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 40%, var(--border-strong)); }
 .btn.sm { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
@@ -253,7 +293,9 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 9px 14px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-size: 12px; font-weight: 500; background: var(--surface-2); }
 tbody tr:last-child td { border-bottom: 0; }
+tbody tr { transition: background-color .15s; }
 tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+tbody tr.fresh td { animation: flash 1400ms ease-out; }
 td.num { font-variant-numeric: tabular-nums; }
 td.actions { text-align: right; }
 td.actions .btn + .btn { margin-left: 6px; }
@@ -267,10 +309,28 @@ td.actions .btn + .btn { margin-left: 6px; }
 .tunnel-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 
 .tunnel {
+  position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   overflow: hidden;
+  transition: border-color .4s, box-shadow .4s;
+}
+
+.tunnel.enter { animation: rise 600ms var(--ease) both; }
+.tunnel[data-status="listening"] { border-color: color-mix(in srgb, var(--signal) 28%, var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--signal) 8%, transparent), 0 6px 24px color-mix(in srgb, var(--signal) 8%, transparent); }
+.tunnel[data-status="failed"] { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+/* 监听中的隧道顶部有一道循环扫过的光 */
+.tunnel[data-status="listening"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 30%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--signal), transparent);
+  animation: slide 4800ms linear infinite;
+  animation-delay: var(--ph, 0ms);
 }
 
 .tunnel-head {
@@ -311,6 +371,7 @@ td.actions .btn + .btn { margin-left: 6px; }
 
 .failure .text { flex: 1 1 240px; }
 
+/* 警告：隧道仍在运行 */
 /* 事件流水 */
 details > summary {
   display: inline-flex;
@@ -331,6 +392,7 @@ details[open] > .table-box { margin-top: 10px; }
 
 /* 浮动提示 */
 .toast {
+  animation: toast-in 380ms var(--ease);
   position: fixed;
   right: 20px;
   bottom: 20px;
@@ -346,6 +408,136 @@ details[open] > .table-box { margin-top: 10px; }
 }
 
 .toast.ok { border-color: color-mix(in srgb, var(--ok) 30%, var(--border)); color: var(--ok); }
+
+/* 运行概况 */
+.overview {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 1px 2px var(--shadow);
+  overflow: hidden;
+}
+
+.stat { position: relative; display: grid; align-content: start; gap: 3px; min-width: 0; padding: 14px 18px 12px; }
+.stat + .stat { border-left: 1px solid var(--border); }
+.stat-label { color: var(--muted); font-size: 12px; font-weight: 500; }
+.stat-value { font: 600 24px/1.2 var(--mono); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.stat-value small { margin-left: 4px; color: var(--faint); font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.stat-value.tick { animation: tick 600ms var(--ease); }
+.stat-sub { color: var(--faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat.warn .stat-sub { color: var(--warn); }
+.rates { display: grid; gap: 1px; font: 500 13px/1.45 var(--mono); font-variant-numeric: tabular-nums; }
+.rates .down { color: var(--signal); }
+.rates .up { color: var(--muted); }
+.spark { position: absolute; right: 12px; top: 12px; width: 84px; height: 34px; overflow: visible; }
+.spark path { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.spark .spark-down { stroke: var(--signal); }
+.spark .spark-up { stroke: var(--faint); stroke-dasharray: 2 3; }
+.spark .spark-fill { fill: color-mix(in srgb, var(--signal) 14%, transparent); stroke: none; }
+
+/* Token 保活：遥测小区域。圆环是到下一次心跳的倒计时，波形是最近的心跳记录。 */
+.ka {
+  --ka: var(--signal);
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border: 1px solid color-mix(in srgb, var(--ka) 26%, var(--border));
+  border-radius: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ka) 6%, var(--surface)), var(--surface) 70%);
+  overflow: hidden;
+  transition: border-color .4s, background-color .4s;
+}
+.ka[data-state="failed"] { --ka: var(--warn); }
+.ka[data-state="waiting"] { --ka: var(--faint); }
+.ka-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ka-top h4 { margin: 0; font-size: 13px; font-weight: 600; }
+.ka-top .spacer { flex: 1; }
+.ka-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 18px; }
+
+.ka-ring { position: relative; width: 76px; height: 76px; }
+.ka-ring svg { display: block; width: 76px; height: 76px; overflow: visible; }
+.ka-ring circle { fill: none; }
+.ka-ring .ka-head { fill: var(--surface); }
+.ka-orbit { stroke: color-mix(in srgb, var(--ka) 45%, transparent); stroke-width: 1; stroke-dasharray: 2 6; transform-box: fill-box; transform-origin: center; animation: spin 7200ms linear infinite; animation-delay: var(--ph, 0ms); }
+.ka-track { stroke: var(--surface-3); stroke-width: 4; }
+.ka-arc { stroke: var(--ka); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 189; stroke-dashoffset: 189; filter: drop-shadow(0 0 4px var(--glow)); transition: stroke-dashoffset 1s linear; }
+.ka-head { fill: var(--surface); stroke: var(--ka); stroke-width: 2; filter: drop-shadow(0 0 5px var(--ka)); }
+.ka-count { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.ka-time { font: 600 15px/1.1 var(--mono); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.ka-cap { color: var(--faint); font-size: 10px; letter-spacing: .08em; }
+.ka-ripple { position: absolute; inset: 6px; border: 2px solid var(--ka); border-radius: 50%; opacity: 0; pointer-events: none; }
+.ka.beat-ok .ka-ripple { animation: ripple 900ms ease-out; }
+.ka.beat-fail .ka-ripple { border-color: var(--warn); animation: ripple 900ms ease-out; }
+.ka.due .ka-time { animation: blink 1200ms steps(1) infinite; }
+
+.ka-trace {
+  position: relative;
+  height: 56px;
+  border-radius: 8px;
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 14px;
+  background-color: color-mix(in srgb, var(--ka) 4%, var(--surface-2));
+  overflow: hidden;
+}
+.ka-trace svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ka-trace path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ka-base { stroke: color-mix(in srgb, var(--ka) 40%, transparent); stroke-width: 1; stroke-dasharray: 3 4; }
+.ka-beat { stroke-width: 1.8; filter: drop-shadow(0 0 3px var(--glow)); }
+.ka-beat.ok { stroke: var(--signal); }
+.ka-beat.fail { stroke: var(--warn); }
+.ka-beat.fresh { stroke-dasharray: 140; animation: draw 800ms ease-out both; }
+.ka-sweep { position: absolute; top: 0; bottom: 0; left: 0; width: 38%; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ka) 18%, transparent), transparent); animation: slide 4800ms linear infinite; animation-delay: var(--ph, 0ms); pointer-events: none; }
+.ka[data-state="waiting"] .ka-sweep { opacity: .5; }
+.ka-cursor { position: absolute; right: 8px; top: 31px; width: 6px; height: 6px; border-radius: 50%; background: var(--ka); box-shadow: 0 0 8px var(--ka); animation: pulse 2400ms ease-out infinite; animation-delay: var(--ph, 0ms); }
+.ka-empty { position: absolute; left: 12px; top: 8px; color: var(--faint); font-size: 12px; }
+
+.ka-section { padding: 16px 20px 0; }
+.ka-headline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.ka-eyebrow { font: 600 10px/1 var(--mono); letter-spacing: .18em; color: var(--signal); }
+.ka-rows { display: grid; gap: 10px; }
+.ka.enter { animation: rise 600ms var(--ease) both; }
+
+.ka-stats { display: grid; gap: 4px; margin: 0; font-size: 12px; }
+.ka-stats div { display: flex; justify-content: space-between; gap: 14px; }
+.ka-stats dt { color: var(--muted); }
+.ka-stats dd { margin: 0; font: 500 12px/1.4 var(--mono); font-variant-numeric: tabular-nums; }
+.ka-stats .bad-text { color: var(--bad); }
+
+/* 活动连接的均衡器小条：错开相位，随 --ph 时钟保持连续 */
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: 4px; }
+.eq i { width: 2px; height: 100%; border-radius: 1px; background: currentColor; transform-origin: bottom; animation: eq 1200ms ease-in-out infinite; animation-delay: calc(var(--ph, 0ms) - var(--n, 0) * 200ms); }
+.eq i:nth-child(1) { --n: 0; }
+.eq i:nth-child(2) { --n: 1; }
+.eq i:nth-child(3) { --n: 2; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes breathe { 50% { filter: drop-shadow(0 0 7px var(--glow)); } }
+@keyframes drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(3%, 4%, 0) scale(1.06); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@keyframes flash { from { background: color-mix(in srgb, var(--signal) 22%, transparent); } to { background: transparent; } }
+@keyframes tick { from { opacity: .35; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@keyframes ripple { from { opacity: .7; transform: scale(.8); } to { opacity: 0; transform: scale(1.35); } }
+@keyframes draw { from { stroke-dashoffset: 140; } to { stroke-dashoffset: 0; } }
+@keyframes eq { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+
+@media (max-width: 860px) {
+  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; }
+  .stat:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  .ka-main { grid-template-columns: auto minmax(0, 1fr); }
+  .ka-stats { grid-column: 1 / -1; grid-template-columns: repeat(3, auto); justify-content: space-between; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
 
 @media (max-width: 640px) {
   .topbar-inner, main { padding-left: 14px; padding-right: 14px; }

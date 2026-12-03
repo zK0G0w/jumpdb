@@ -31,6 +31,7 @@ var webFiles embed.FS
 type Session interface {
 	Login(context.Context, session.ResourceID) (secdb.Params, error)
 	Activate(context.Context, string) error
+	KeepAlive(context.Context) error
 }
 
 // Options 描述控制页依赖；NewSession 和 ProxyPort 便于测试注入合成门户与代理。
@@ -41,6 +42,8 @@ type Options struct {
 	NewSession func(context.Context, session.Options) (Session, error)
 	// ProxyPort 为 0 时使用隧道默认代理端口。
 	ProxyPort int
+	// KeepAliveInterval 为 0 时使用 session.KeepAliveInterval，便于测试注入较短间隔。
+	KeepAliveInterval time.Duration
 	// Ready 在开始接受请求后调用一次，参数为含访问令牌的完整控制页地址。
 	Ready func(address string)
 }

@@ -49,14 +49,27 @@ type tunnelRecord struct {
 	status       string
 	failure      string
 	failureStage string
-	dbType       string
-	username     string
+	// keepAlive 是保活状态，供控制页展示；只保存在内存，隧道结束时重置为 off。
+	keepAlive keepAliveRecord
+	dbType    string
+	username  string
 	// password 是初始会话密码，仅在隧道监听期间按显式请求返回，停止后清除。
 	password    string
 	started     time.Time
 	cancel      context.CancelFunc
 	connections []*connectionRecord
 	events      []eventView
+}
+
+// keepAliveRecord 记录一次保活循环的状态；state 取 waiting、active、failed 或 off。
+type keepAliveRecord struct {
+	state     string
+	interval  time.Duration
+	last      time.Time
+	next      time.Time
+	successes int
+	failures  int
+	message   string
 }
 
 type connectionRecord struct {
@@ -76,6 +89,7 @@ type tunnelView struct {
 	Status       string           `json:"status"`
 	Failure      string           `json:"failure,omitempty"`
 	FailureStage string           `json:"failureStage,omitempty"`
+	KeepAlive    keepAliveView    `json:"keepAlive"`
 	Type         string           `json:"type,omitempty"`
 	Username     string           `json:"username,omitempty"`
 	Host         string           `json:"host"`
@@ -84,6 +98,17 @@ type tunnelView struct {
 	Active       int              `json:"active"`
 	Connections  []connectionView `json:"connections"`
 	Events       []eventView      `json:"events"`
+}
+
+// keepAliveView 是控制页展示的保活状态；NextInMs 由服务端换算，避免页面按本机时间推算。
+type keepAliveView struct {
+	State      string     `json:"state"`
+	IntervalMs int64      `json:"intervalMs"`
+	NextInMs   int64      `json:"nextInMs"`
+	Last       *time.Time `json:"last,omitempty"`
+	Successes  int        `json:"successes"`
+	Failures   int        `json:"failures"`
+	Message    string     `json:"message,omitempty"`
 }
 
 type connectionView struct {
@@ -171,7 +196,7 @@ func (s *server) startTunnel(request *http.Request) (any, error) {
 	t.list = kept
 	t.next++
 	ctx, cancel := context.WithCancel(s.ctx)
-	record := &tunnelRecord{id: t.next, resource: resource, status: statusStarting, started: time.Now(), cancel: cancel}
+	record := &tunnelRecord{id: t.next, resource: resource, status: statusStarting, started: time.Now(), cancel: cancel, keepAlive: keepAliveRecord{state: "waiting"}}
 	t.list = append(t.list, record)
 	t.wg.Add(1)
 	go func() {
@@ -278,7 +303,15 @@ func (s *server) serveTunnel(ctx context.Context, record *tunnelRecord, listener
 
 	sessions := &provider{server: s, locked: data, id: id, token: data.Token, client: client}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	kept := make(chan struct{})
+	go func() {
+		defer close(kept)
+		s.keepAlive(ctx, record, sessions)
+	}()
+	defer func() {
+		cancel()
+		<-kept
+	}()
 	var mutex sync.Mutex
 	var failedStage, failure string
 	err = tunnel.Serve(ctx, listener, tunnel.Config{
@@ -311,6 +344,55 @@ func (s *server) serveTunnel(ctx context.Context, record *tunnelRecord, listener
 	return "", ""
 }
 
+// keepAlive 在隧道运行期间定时请求门户，避免 Token 因空闲失效。每次经 provider 读取磁盘上的最新 Token，
+// 与新连接的热生效一致：Token 失效后在页面更新，下个周期保活成功即清除提示。保活失败不停止隧道。
+func (s *server) keepAlive(ctx context.Context, record *tunnelRecord, sessions *provider) {
+	interval := s.options.KeepAliveInterval
+	if interval <= 0 {
+		interval = session.KeepAliveInterval
+	}
+	s.tunnels.mu.Lock()
+	record.keepAlive.state, record.keepAlive.interval = "waiting", interval
+	record.keepAlive.next = time.Now().Add(interval)
+	s.tunnels.mu.Unlock()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		warning := ""
+		// 读取配置失败时沿用 current 记录的提示，门户请求失败按 session.Describe 脱敏。
+		if client, err := sessions.current(ctx); err != nil {
+			warning = sessions.lastHint()
+		} else if err := client.KeepAlive(ctx); err != nil {
+			warning = session.Describe(err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if warning != "" {
+			warning = "Token 保活失败：" + warning + "；隧道仍在运行，下个周期重试"
+		}
+		// 只在隧道仍运行时更新，停止后保持 finish 写入的 off 状态。
+		s.tunnels.mu.Lock()
+		if running(record.status) {
+			record.keepAlive.next = time.Now().Add(interval)
+			if warning == "" {
+				record.keepAlive.state, record.keepAlive.last = "active", time.Now()
+				record.keepAlive.successes++
+				record.keepAlive.message = ""
+			} else {
+				record.keepAlive.state, record.keepAlive.message = "failed", warning
+				record.keepAlive.failures++
+			}
+		}
+		s.tunnels.mu.Unlock()
+	}
+}
+
 func (t *tunnels) listening(record *tunnelRecord, params secdb.Params) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -325,6 +407,7 @@ func (t *tunnels) finish(record *tunnelRecord, stage, failure string) {
 	defer t.mu.Unlock()
 	now := time.Now()
 	record.status, record.password = statusStopped, ""
+	record.keepAlive = keepAliveRecord{state: "off"}
 	if stage != "" {
 		record.status, record.failureStage, record.failure = statusFailed, stage, failure
 	}
@@ -334,6 +417,27 @@ func (t *tunnels) finish(record *tunnelRecord, stage, failure string) {
 			connection.ended, connection.status, connection.reason = now, "closed", string(tunnel.ReasonStopped)
 		}
 	}
+}
+
+// view 换算展示用字段；NextInMs 在停止后为 0。
+func (record keepAliveRecord) view() keepAliveView {
+	view := keepAliveView{
+		State:      record.state,
+		IntervalMs: record.interval.Milliseconds(),
+		Successes:  record.successes,
+		Failures:   record.failures,
+		Message:    record.message,
+	}
+	if !record.last.IsZero() {
+		last := record.last
+		view.Last = &last
+	}
+	if record.state == "waiting" || record.state == "active" || record.state == "failed" {
+		if remaining := time.Until(record.next).Milliseconds(); remaining > 0 {
+			view.NextInMs = remaining
+		}
+	}
+	return view
 }
 
 // observe 将隧道事件归并到连接记录，并保留最近的事件流水。
@@ -392,7 +496,7 @@ func (t *tunnels) views() []tunnelView {
 	views := make([]tunnelView, 0, len(t.list))
 	for _, record := range t.list {
 		view := tunnelView{
-			ID: record.id, Resource: record.resource, Status: record.status, Failure: record.failure, FailureStage: record.failureStage,
+			ID: record.id, Resource: record.resource, Status: record.status, Failure: record.failure, FailureStage: record.failureStage, KeepAlive: record.keepAlive.view(),
 			Type: record.dbType, Username: record.username, Host: "127.0.0.1", Port: record.resource.Port, Started: record.started,
 			Connections: make([]connectionView, 0, len(record.connections)), Events: append([]eventView{}, record.events...),
 		}
@@ -488,6 +592,12 @@ func (p *provider) activate(ctx context.Context, params secdb.Params) error {
 	delete(p.issued, params.SessionID)
 	p.mu.Unlock()
 	return client.Activate(ctx, params.SessionID)
+}
+
+func (p *provider) lastHint() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hint
 }
 
 func (p *provider) failureMessage(stage tunnel.Stage) string {

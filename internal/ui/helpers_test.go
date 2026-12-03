@@ -65,11 +65,24 @@ func (fake fakeSession) Activate(context.Context, string) error {
 	return nil
 }
 
+// KeepAlive 记录保活所用 Token；被标记为失效的 Token 按真实门户返回 401。
+func (fake fakeSession) KeepAlive(context.Context) error {
+	fake.portal.mu.Lock()
+	defer fake.portal.mu.Unlock()
+	fake.portal.keepAlives = append(fake.portal.keepAlives, fake.token)
+	if fake.portal.rejected[fake.token] {
+		return session.ErrUnauthorized
+	}
+	return nil
+}
+
 // portal 记录创建会话及激活时使用的 Token，并允许测试切换登录行为。
 type portal struct {
 	mu          sync.Mutex
 	tokens      []string
 	activations []string
+	keepAlives  []string
+	rejected    map[string]bool
 	logins      int
 	login       func(context.Context, session.ResourceID) (secdb.Params, error)
 	loginHook   func(token string)
@@ -98,6 +111,21 @@ func (p *portal) setLogin(login func(context.Context, session.ResourceID) (secdb
 	p.mu.Lock()
 	p.login = login
 	p.mu.Unlock()
+}
+
+func (p *portal) reject(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.rejected == nil {
+		p.rejected = make(map[string]bool)
+	}
+	p.rejected[token] = true
+}
+
+func (p *portal) keepAliveTokens() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.keepAlives...)
 }
 
 func (p *portal) sessionTokens() []string {
@@ -147,6 +175,12 @@ type harness struct {
 
 func start(t *testing.T, configured bool) *harness {
 	t.Helper()
+	return startWith(t, configured, 0)
+}
+
+// startWith 允许注入保活间隔；为 0 时使用默认的 10 分钟，其他测试中不会触发保活。
+func startWith(t *testing.T, configured bool, keepAlive time.Duration) *harness {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "jumpdb", "config.json")
 	if configured {
 		if err := config.Save(path, fixtureConfig()); err != nil {
@@ -163,10 +197,11 @@ func start(t *testing.T, configured bool) *harness {
 	done := make(chan error, 1)
 	go func() {
 		done <- ui.Serve(ctx, listener, ui.Options{
-			ConfigPath: path,
-			NewSession: p.newSession,
-			ProxyPort:  echoProxy(t),
-			Ready:      func(address string) { ready <- address },
+			ConfigPath:        path,
+			NewSession:        p.newSession,
+			ProxyPort:         echoProxy(t),
+			KeepAliveInterval: keepAlive,
+			Ready:             func(address string) { ready <- address },
 		})
 	}()
 	var address string
@@ -292,11 +327,18 @@ type tunnelView struct {
 	Status       string `json:"status"`
 	Failure      string `json:"failure"`
 	FailureStage string `json:"failureStage"`
-	Type         string `json:"type"`
-	Username     string `json:"username"`
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	Connections  []struct {
+	KeepAlive    struct {
+		State     string `json:"state"`
+		NextInMs  int64  `json:"nextInMs"`
+		Successes int    `json:"successes"`
+		Failures  int    `json:"failures"`
+		Message   string `json:"message"`
+	} `json:"keepAlive"`
+	Type        string `json:"type"`
+	Username    string `json:"username"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	Connections []struct {
 		ID     int      `json:"id"`
 		Status string   `json:"status"`
 		Stages []string `json:"stages"`

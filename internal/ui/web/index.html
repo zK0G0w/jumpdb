@@ -25,14 +25,40 @@
 </header>
 <div id="notice" class="toast" role="status" hidden></div>
 <main>
-  <section class="card">
+  <section id="overview" class="overview reveal" aria-label="运行概况">
+    <div class="stat">
+      <span class="stat-label">隧道</span>
+      <span class="stat-value"><span id="ov-tunnels">0</span><small>运行中</small></span>
+      <span id="ov-tunnels-sub" class="stat-sub">共 0 个</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">活跃连接</span>
+      <span class="stat-value"><span id="ov-conns">0</span><small>个</small></span>
+      <span class="stat-sub">客户端经本机隧道转发</span>
+    </div>
+    <div class="stat">
+      <span class="stat-label">实时流量</span>
+      <span class="rates"><span id="ov-down" class="down">↓ 0 B/s</span><span id="ov-up" class="up">↑ 0 B/s</span></span>
+      <svg class="spark" viewBox="0 0 84 34" preserveAspectRatio="none" aria-hidden="true">
+        <path id="spark-fill" class="spark-fill" d=""/>
+        <path id="spark-up" class="spark-up" d=""/>
+        <path id="spark-down" class="spark-down" d=""/>
+      </svg>
+    </div>
+    <div id="ov-ka-cell" class="stat">
+      <span class="stat-label">Token 保活</span>
+      <span class="stat-value"><span id="ov-ka">0</span><small>正常</small></span>
+      <span id="ov-ka-sub" class="stat-sub">无运行中的隧道</span>
+    </div>
+  </section>
+  <section class="card reveal">
     <div class="card-head">
       <h2>配置</h2>
       <p>门户地址、协议密钥与 Token 只保存在本机，文件权限 0600。</p>
     </div>
     <div id="config" class="card-body"></div>
   </section>
-  <section class="card">
+  <section class="card reveal">
     <div class="card-head">
       <h2>资源</h2>
       <p>本机录入的常用资源，保存后不会自动启动。</p>
@@ -52,10 +78,17 @@
       <button type="submit" class="btn primary">添加资源</button>
     </form>
   </section>
-  <section class="card">
+  <section class="card reveal">
     <div class="card-head">
       <h2>隧道</h2>
       <p>隧道只监听 127.0.0.1。“代理握手成功”不代表数据库登录成功；每个客户端连接都会重新申请会话。</p>
+    </div>
+    <div id="keepalive" class="ka-section" hidden>
+      <div class="ka-headline">
+        <span class="ka-eyebrow">KEEPALIVE</span>
+        <span class="hint">每 10 分钟向门户请求一次以保持 Token 活跃；退出程序或电脑休眠后仍会失效。</span>
+      </div>
+      <div id="ka-rows" class="ka-rows"></div>
     </div>
     <div id="tunnels" class="card-body"></div>
   </section>
