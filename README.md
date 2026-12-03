@@ -10,7 +10,7 @@
 
 ## 安装
 
-支持 Apple Silicon（arm64）和 Intel（amd64）的 macOS，以及 64 位 Windows（amd64、arm64），运行时不依赖 Python 或其他程序。Windows 版目前只有 CI 上的合成验证，没有真实环境联调，见[已知限制](#已知限制)。
+支持 Apple Silicon（arm64）和 Intel（amd64）的 macOS，以及 64 位 Windows（amd64、arm64），运行时不依赖 Python 或其他程序。Windows 版已在实机完成数据库登录，快速安装脚本也已在实机验证通过，验证范围见[已知限制](#已知限制)。
 
 ### 一键安装（推荐）
 
@@ -181,7 +181,7 @@ jumpdb version
 
 - 仅支持 MySQL；初始会话不是 MySQL 时拒绝连接。
 - 真实环境只验证了 DBX（Apple Silicon）。Navicat、`mysql` 命令行等其他客户端，空闲超过 10 秒、长查询，以及 Intel 实机都尚未在真实环境验证。
-- Windows 版（amd64、arm64）已在实机上完成 `token set` 录入以及 `ui`、`connect` 的真实登录；`install.ps1` 只有 CI 上的合成验证，尚未从 Release 实际安装。配置文件不检查也不设置权限，见[配置文件](#配置文件)。Windows 上收到终止信号时不保证先恢复终端回显，`Ctrl+C` 在录入时可正常取消。
+- Windows 版（amd64、arm64）已在实机上完成 `token set` 录入以及 `ui`、`connect` 的真实登录；维护者另已确认通过快速安装脚本在 Windows 实机安装并正常运行，具体安装版本与架构未单独记录。配置文件不检查也不设置权限，见[配置文件](#配置文件)。Windows 上收到终止信号时不保证先恢复终端回显，`Ctrl+C` 在录入时可正常取消。
 - 不支持自动网页登录、自动获取 Token、开机自启和自动更新。Token 保活只在 `jumpdb` 运行且有隧道时进行；退出程序或电脑休眠后，Token 仍会因空闲失效，需在网页重新登录后重新录入。
 - Token 保活请求已在真实门户确认可用（连续 6 次成功），但"保活能阻止空闲失效"尚无对照实验证明；Token 自然失效时的提示也未在真实环境验证。
 - 保存过资源列表或非默认主题后，旧版本 `jumpdb` 会拒绝读取该配置。

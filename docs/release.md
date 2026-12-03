@@ -20,7 +20,7 @@ CI 与发布共用 `.github/workflows/ci.yml`，新增的验证应放在这个�
 | 资产 | 说明 |
 |---|---|
 | `jumpdb-darwin-arm64.tar.gz`、`jumpdb-darwin-amd64.tar.gz` | 仅含可执行文件 `jumpdb` 与 `README.md`，不含配置、测试样本或凭据 |
-| `jumpdb-windows-amd64.zip`、`jumpdb-windows-arm64.zip` | 仅含 `jumpdb.exe` 与 `README.md`；无 `install.sh` 对应物，用户手动解压并配置 PATH |
+| `jumpdb-windows-amd64.zip`、`jumpdb-windows-arm64.zip` | 仅含 `jumpdb.exe` 与 `README.md`；可通过 `install.ps1` 安装，也可手动解压并配置 PATH |
 | `SHA256SUMS` | 四个压缩包的 SHA-256；只能发现下载损坏，不能证明来源 |
 | `install.sh` | macOS 一键安装脚本，不列入 `SHA256SUMS` |
 | `install.ps1` | Windows 一键安装脚本，不列入 `SHA256SUMS` |
