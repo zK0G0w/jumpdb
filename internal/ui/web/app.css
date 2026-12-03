@@ -371,6 +371,12 @@ td.actions .btn + .btn { margin-left: 6px; }
 
 .failure .text { flex: 1 1 240px; }
 
+.failure.ka-warning {
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 /* 警告：隧道仍在运行 */
 /* 事件流水 */
 details > summary {

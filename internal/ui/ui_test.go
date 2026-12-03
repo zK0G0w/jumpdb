@@ -351,6 +351,8 @@ func TestActivationUsesTheClientThatIssuedTheSession(t *testing.T) {
 	h.waitTunnel(id, func(view tunnelView) bool { return view.Status == "listening" })
 	original := fixtureConfig().Token
 	held, release := make(chan struct{}), make(chan struct{})
+	releaseFirst := sync.OnceFunc(func() { close(release) })
+	defer releaseFirst()
 	var once sync.Once
 	h.portal.setLoginHook(func(token string) {
 		if token == original {
@@ -358,6 +360,9 @@ func TestActivationUsesTheClientThatIssuedTheSession(t *testing.T) {
 				close(held)
 				<-release
 			})
+		} else {
+			// 新客户端已建立即可放行旧请求；握手不能越过尚未完成的门户请求。
+			releaseFirst()
 		}
 	})
 	first, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -377,12 +382,11 @@ func TestActivationUsesTheClientThatIssuedTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	dialTunnel(t, port)
-	close(release)
 	first.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.ReadFull(first, make([]byte, 5)); err != nil {
 		t.Fatal("第一个连接未完成握手")
 	}
-	if got := h.portal.activationTokens(); len(got) != 2 || got[0] != "fixture-rotated-token" || got[1] != original {
+	if got := h.portal.activationTokens(); len(got) != 2 || !((got[0] == original && got[1] == "fixture-rotated-token") || (got[1] == original && got[0] == "fixture-rotated-token")) {
 		t.Fatalf("激活使用的客户端不正确：%d 次", len(got))
 	}
 }
@@ -407,7 +411,9 @@ func TestKeepAliveUsesLatestTokenAndWarnsUntilRecovered(t *testing.T) {
 	if status, _ := h.post("/api/config", map[string]any{"token": "fixture-page-token"}); status != http.StatusOK {
 		t.Fatal("更新 Token 失败")
 	}
-	recovered := h.waitTunnel(id, func(view tunnelView) bool { return view.KeepAlive.State == "active" && view.Status == "listening" })
+	recovered := h.waitTunnel(id, func(view tunnelView) bool {
+		return view.KeepAlive.State == "active" && view.Status == "listening" && view.KeepAlive.NextInMs > 0
+	})
 	if recovered.KeepAlive.Successes == 0 || recovered.KeepAlive.Message != "" || recovered.KeepAlive.NextInMs <= 0 {
 		t.Fatalf("保活恢复后状态不正确：%+v", recovered.KeepAlive)
 	}

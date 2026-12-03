@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -125,6 +126,46 @@ func TestActivateRunsAfterDialAndBeforeHandshake(t *testing.T) {
 	if _, err := io.ReadFull(client, ready); err != nil || string(ready) != "ready" {
 		t.Fatal("激活后握手未完成转发")
 	}
+}
+
+// 模拟门户在激活后收到另一请求便使激活失效；客户端必须仍能收到数据库 greeting。
+func TestPortalRequestCannotInvalidateActivatedHandshake(t *testing.T) {
+	var portal sync.RWMutex
+	var invalidated atomic.Bool
+	proxyPort := startProxy(t, func(conn net.Conn) {
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := io.ReadFull(conn, make([]byte, len("yabPsid\x04root"))); err != nil {
+			return
+		}
+		if invalidated.Load() {
+			io.WriteString(conn, "failure")
+			return
+		}
+		io.WriteString(conn, "successready")
+		io.Copy(io.Discard, conn)
+	})
+	client := serveOne(t, proxyPort, tunnel.Config{
+		PortalMu: &portal,
+		Provider: func(context.Context) (secdb.Params, error) {
+			return secdb.Params{YxzIP: "127.0.0.1", SessionID: "sid", Username: "root"}, nil
+		},
+		Activate: func(context.Context, secdb.Params) error { return nil },
+		OnEvent: func(event tunnel.Event) {
+			if event.Stage == tunnel.StageActivate && event.Success && portal.TryRLock() {
+				// 在激活完成这一确定时点尝试发起另一门户请求，不依赖 goroutine 调度。
+				invalidated.Store(true)
+				portal.RUnlock()
+			}
+		},
+	})
+	ready := make([]byte, len("ready"))
+	if _, err := io.ReadFull(client, ready); err != nil || string(ready) != "ready" {
+		t.Fatal("激活与握手间的门户请求使数据库 greeting 丢失")
+	}
+	// 握手完成后门户请求必须恢复，不能把锁延续到整个转发期。
+	portal.Lock()
+	portal.Unlock()
 }
 
 func TestActivateFailureSkipsHandshake(t *testing.T) {

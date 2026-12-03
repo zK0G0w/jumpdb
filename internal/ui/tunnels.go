@@ -282,14 +282,18 @@ func (s *server) serveTunnel(ctx context.Context, record *tunnelRecord, listener
 		return "config", err.Error()
 	}
 	key, _ := secdb.ParseKey(data.DBKey)
+	s.portalMu.RLock()
 	client, err := s.options.NewSession(ctx, session.Options{Portal: data.Portal, Token: data.Token, DBKey: key})
+	s.portalMu.RUnlock()
 	if ctx.Err() != nil {
 		return "", ""
 	}
 	if err != nil {
 		return "probe", "门户时间探测失败：" + session.Describe(err)
 	}
+	s.portalMu.RLock()
 	params, err := client.Login(ctx, id)
+	s.portalMu.RUnlock()
 	if ctx.Err() != nil {
 		return "", ""
 	}
@@ -316,6 +320,7 @@ func (s *server) serveTunnel(ctx context.Context, record *tunnelRecord, listener
 	var failedStage, failure string
 	err = tunnel.Serve(ctx, listener, tunnel.Config{
 		ProxyPort: s.options.ProxyPort,
+		PortalMu:  &s.portalMu,
 		Provider:  sessions.provide,
 		// 每条连接的新会话都需激活后再握手；初始会话不建隧道，无需激活。
 		Activate: sessions.activate,
@@ -365,11 +370,13 @@ func (s *server) keepAlive(ctx context.Context, record *tunnelRecord, sessions *
 		}
 		warning := ""
 		// 读取配置失败时沿用 current 记录的提示，门户请求失败按 session.Describe 脱敏。
+		s.portalMu.RLock()
 		if client, err := sessions.current(ctx); err != nil {
 			warning = sessions.lastHint()
 		} else if err := client.KeepAlive(ctx); err != nil {
 			warning = session.Describe(err)
 		}
+		s.portalMu.RUnlock()
 		if ctx.Err() != nil {
 			return
 		}
@@ -539,6 +546,8 @@ type provider struct {
 }
 
 func (p *provider) provide(ctx context.Context) (secdb.Params, error) {
+	p.server.portalMu.RLock()
+	defer p.server.portalMu.RUnlock()
 	client, err := p.current(ctx)
 	if err != nil {
 		return secdb.Params{}, err
@@ -556,6 +565,8 @@ func (p *provider) provide(ctx context.Context) (secdb.Params, error) {
 	return params, nil
 }
 
+// current 的调用方必须先持 portalMu 读锁，保证 Token 切换探测也避开激活握手窗口。
+// 锁序始终为 portalMu -> p.mu，不能在持 p.mu 时再等待门户锁。
 func (p *provider) current(ctx context.Context) (Session, error) {
 	data, err := config.Load(p.server.options.ConfigPath)
 	p.mu.Lock()

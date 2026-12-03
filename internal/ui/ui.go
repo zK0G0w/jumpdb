@@ -108,6 +108,8 @@ type server struct {
 	origin  string
 	// configMu 串行化本进程内的配置写入；跨进程依赖 config.Update 的读后原子替换。
 	configMu sync.Mutex
+	// portalMu 允许普通门户请求并行，但排除任一隧道的激活至握手窗口。
+	portalMu sync.RWMutex
 	tunnels  tunnels
 }
 

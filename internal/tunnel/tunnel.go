@@ -80,6 +80,9 @@ type Config struct {
 	// Activate 可选；在代理连接建立后、发送握手前一刻调用，失败则不握手。
 	// 部分资源要求会话先激活，且激活与握手的间隔须尽量短。
 	Activate func(context.Context, secdb.Params) error
+	// PortalMu 由同一控制进程共享：普通门户请求持读锁，激活至握手结束持写锁。
+	// 转发期间不持锁，已建立的连接仍可并发传输。
+	PortalMu *sync.RWMutex
 	// OnEvent 可被不同连接并发调用，应及时返回；不传递原始错误以免泄露凭据。
 	// 所有调用都在 Serve 返回前完成。
 	OnEvent func(Event)
@@ -228,16 +231,7 @@ func (s *server) handle(client net.Conn, info connInfo) {
 	}()
 	s.report(info, StageDial, true, nil)
 
-	if s.cfg.Activate != nil {
-		if err := s.cfg.Activate(s.ctx, params); err != nil {
-			s.report(info, StageActivate, false, nil)
-			return
-		}
-		s.report(info, StageActivate, true, nil)
-	}
-
-	if err := s.handshake(proxy, params); err != nil {
-		s.report(info, StageHandshake, false, nil)
+	if !s.activateAndHandshake(proxy, params, info) {
 		return
 	}
 	traffic := &Traffic{}
@@ -265,6 +259,30 @@ func (s *server) handle(client net.Conn, info connInfo) {
 		// 主动停止也要报告，调用方需要知道连接已在 Serve 返回前结束。
 		s.cfg.OnEvent(Event{Stage: StageClosed, Success: true, Conn: info.id, Accepted: info.accepted, Time: time.Now(), Traffic: traffic, Reason: reason})
 	}
+}
+
+// activateAndHandshake 将激活与代理握手作为一个不可插入门户请求的阶段。
+// 只保护建立阶段，不能让门户锁延续到数据库字节转发。
+func (s *server) activateAndHandshake(proxy net.Conn, params secdb.Params, info connInfo) bool {
+	if s.cfg.PortalMu != nil {
+		s.cfg.PortalMu.Lock()
+		defer s.cfg.PortalMu.Unlock()
+	}
+	if s.ctx.Err() != nil {
+		return false
+	}
+	if s.cfg.Activate != nil {
+		if err := s.cfg.Activate(s.ctx, params); err != nil {
+			s.report(info, StageActivate, false, nil)
+			return false
+		}
+		s.report(info, StageActivate, true, nil)
+	}
+	if err := s.handshake(proxy, params); err != nil {
+		s.report(info, StageHandshake, false, nil)
+		return false
+	}
+	return true
 }
 
 func (s *server) report(info connInfo, stage Stage, success bool, traffic *Traffic) {

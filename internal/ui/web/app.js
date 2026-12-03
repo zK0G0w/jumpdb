@@ -394,12 +394,17 @@ function renderOverview() {
     ? `共 ${tunnels.length} 个`
     : `共 ${tunnels.length} 个，已停止 ${tunnels.length - running.length} 个`;
 
+  const samples = new Map();
   let up = 0;
   let down = 0;
   for (const tunnel of tunnels) {
+    const connections = new Map();
+    samples.set(tunnel.id, connections);
     for (const connection of tunnel.connections || []) {
-      up += connection.up;
-      down += connection.down;
+      const previous = traffic.last?.samples.get(tunnel.id)?.get(connection.id);
+      up += Math.max(0, connection.up - (previous?.up || 0));
+      down += Math.max(0, connection.down - (previous?.down || 0));
+      connections.set(connection.id, { up: connection.up, down: connection.down });
     }
   }
   const now = Date.now();
@@ -407,10 +412,10 @@ function renderOverview() {
   let upRate = 0;
   if (traffic.last && now > traffic.last.at) {
     const seconds = (now - traffic.last.at) / 1000;
-    downRate = Math.max(0, (down - traffic.last.down) / seconds);
-    upRate = Math.max(0, (up - traffic.last.up) / seconds);
+    downRate = down / seconds;
+    upRate = up / seconds;
   }
-  traffic.last = { at: now, up, down };
+  traffic.last = { at: now, samples };
   traffic.points.push(downRate);
   traffic.points.shift();
   document.getElementById("ov-down").textContent = `↓ ${formatRate(downRate)}`;
@@ -476,6 +481,7 @@ function buildKeepAliveRow(tunnel) {
   const base = svgElement("path", { class: "ka-base", d: "M0,28 H100" });
   const trace = svgElement("svg", { viewBox: "0 0 100 56", preserveAspectRatio: "none", "aria-hidden": "true" });
   trace.append(base, beatOk, beatFail);
+  const warning = h("div", {});
   const root = h("div", { class: "ka", "data-state": tunnel.keepAlive?.state || "waiting" },
     h("div", { class: "ka-top" },
       h("h4", {}, tunnel.resource.name || `资源 ${tunnel.resource.id}`),
@@ -492,8 +498,9 @@ function buildKeepAliveRow(tunnel) {
       h("dl", { class: "ka-stats" },
         h("div", {}, h("dt", {}, "成功"), successes),
         h("div", {}, h("dt", {}, "失败"), failures),
-        h("div", {}, h("dt", {}, "上次"), last))));
-  return { root, arc, head, time, state, successes, failures, last, beatOk, beatFail, trace };
+        h("div", {}, h("dt", {}, "上次"), last))),
+    warning);
+  return { root, arc, head, time, state, successes, failures, last, beatOk, beatFail, trace, warning, warningMessage: null, warningFailed: false };
 }
 
 function updateKeepAliveRow(row, tunnel) {
@@ -502,6 +509,17 @@ function updateKeepAliveRow(row, tunnel) {
   row.root.dataset.state = state;
   row.state.textContent = labels.keepAlive[state] || state;
   row.state.className = `pill ${labels.keepAliveClass[state] || ""}`;
+  const message = state === "failed" ? (keep.message || "") : "";
+  const warningFailed = state === "failed";
+  if (row.warningMessage !== message || row.warningFailed !== warningFailed) {
+    row.warning.replaceChildren();
+    if (message) {
+      row.warning.append(h("div", { class: "failure ka-warning" },
+        h("span", { class: "text" }, message), warningFailed && tokenButton()));
+    }
+    row.warningMessage = message;
+    row.warningFailed = warningFailed;
+  }
   const total = Math.max(1, keep.intervalMs || 0);
   const remaining = Math.min(total, Math.max(0, keep.nextInMs || 0));
   const progress = state === "off" ? 0 : remaining / total;

@@ -345,10 +345,11 @@ func (app *application) connect(ctx context.Context, resource session.ResourceID
 	}
 	fmt.Fprintln(app.out, "等待客户端连接；每条连接另行申请会话，凭据可能变化。代理握手成功不代表数据库登录成功。Ctrl+C 停止。")
 	ctx, cancel := context.WithCancel(ctx)
+	var portalMu sync.RWMutex
 	kept := make(chan struct{})
 	go func() {
 		defer close(kept)
-		app.keepAlive(ctx, client)
+		app.keepAlive(ctx, client, &portalMu)
 	}()
 	// 返回前先停止保活并等待其退出，保活提示不会晚于退出信息输出。
 	defer func() {
@@ -359,7 +360,12 @@ func (app *application) connect(ctx context.Context, resource session.ResourceID
 	var failure error
 	err = tunnel.Serve(ctx, listener, tunnel.Config{
 		ProxyPort: app.proxyPort,
-		Provider:  func(ctx context.Context) (secdb.Params, error) { return client.Login(ctx, resource) },
+		PortalMu:  &portalMu,
+		Provider: func(ctx context.Context) (secdb.Params, error) {
+			portalMu.RLock()
+			defer portalMu.RUnlock()
+			return client.Login(ctx, resource)
+		},
 		// 每条连接的新会话都需激活后再握手；初始会话不建隧道，无需激活。
 		Activate: func(ctx context.Context, params secdb.Params) error { return client.Activate(ctx, params.SessionID) },
 		OnEvent: func(event tunnel.Event) {
@@ -396,7 +402,7 @@ func (app *application) connect(ctx context.Context, resource session.ResourceID
 // keepAlive 在隧道运行期间定时请求门户，避免 Token 因空闲失效。
 // connect 启动后不重读 Token，Token 一旦失效便无法恢复，因此提示后停止保活；其他失败下个周期重试。
 // 不因保活失败停止隧道：已建立的连接不依赖 Token，可继续使用。
-func (app *application) keepAlive(ctx context.Context, client sessionClient) {
+func (app *application) keepAlive(ctx context.Context, client sessionClient, portalMu *sync.RWMutex) {
 	interval := app.keepAliveInterval
 	if interval <= 0 {
 		interval = session.KeepAliveInterval
@@ -409,7 +415,9 @@ func (app *application) keepAlive(ctx context.Context, client sessionClient) {
 			return
 		case <-ticker.C:
 		}
+		portalMu.RLock()
 		err := client.KeepAlive(ctx)
+		portalMu.RUnlock()
 		if ctx.Err() != nil {
 			return
 		}
