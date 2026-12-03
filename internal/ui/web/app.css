@@ -443,7 +443,7 @@ details[open] > .table-box { margin-top: 10px; }
 .spark .spark-up { stroke: var(--faint); stroke-dasharray: 2 3; }
 .spark .spark-fill { fill: color-mix(in srgb, var(--signal) 14%, transparent); stroke: none; }
 
-/* Token 保活：遥测小区域。圆环是到下一次心跳的倒计时，波形是最近的心跳记录。 */
+/* Token 保活：圆环顺时针显示本轮已过比例，中间保留距下次请求的倒计时；波形是最近的心跳记录。 */
 .ka {
   --ka: var(--signal);
   position: relative;
@@ -497,7 +497,6 @@ details[open] > .table-box { margin-top: 10px; }
 .ka-beat.fresh { stroke-dasharray: 140; animation: draw 800ms ease-out both; }
 .ka-sweep { position: absolute; top: 0; bottom: 0; left: 0; width: 38%; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ka) 18%, transparent), transparent); animation: slide 4800ms linear infinite; animation-delay: var(--ph, 0ms); pointer-events: none; }
 .ka[data-state="waiting"] .ka-sweep { opacity: .5; }
-.ka-cursor { position: absolute; right: 8px; top: 31px; width: 6px; height: 6px; border-radius: 50%; background: var(--ka); box-shadow: 0 0 8px var(--ka); animation: pulse 2400ms ease-out infinite; animation-delay: var(--ph, 0ms); }
 .ka-empty { position: absolute; left: 12px; top: 8px; color: var(--faint); font-size: 12px; }
 
 .ka-section { padding: 16px 20px 0; }

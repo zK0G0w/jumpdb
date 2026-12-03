@@ -471,7 +471,11 @@ function buildKeepAliveRow(tunnel) {
     svgElement("circle", { class: "ka-track", cx: 38, cy: 38, r: 30 }),
     arc, head,
   );
-  const time = h("span", { class: "ka-time" }, "--:--");
+  const time = h("span", { class: "ka-time", title: "距下次保活" }, "--:--");
+  const percent = h("span", { class: "ka-cap" }, "已过 0%");
+  const progressBar = h("div", { class: "ka-ring", role: "progressbar", "aria-label": "本轮保活等待进度", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": 0 }, ring,
+    h("div", { class: "ka-count" }, time, percent),
+    h("span", { class: "ka-ripple" }));
   const state = h("span", { class: "pill" }, labels.keepAlive.waiting);
   const successes = h("dd", {}, "0");
   const failures = h("dd", {}, "0");
@@ -489,18 +493,15 @@ function buildKeepAliveRow(tunnel) {
       h("span", { class: "spacer" }),
       state),
     h("div", { class: "ka-main" },
-      h("div", { class: "ka-ring" }, ring,
-        h("div", { class: "ka-count" }, time, h("span", { class: "ka-cap" }, "下次")),
-        h("span", { class: "ka-ripple" })),
+      progressBar,
       h("div", { class: "ka-trace" }, trace,
-        h("span", { class: "ka-cursor" }),
         h("span", { class: "ka-sweep" })),
       h("dl", { class: "ka-stats" },
         h("div", {}, h("dt", {}, "成功"), successes),
         h("div", {}, h("dt", {}, "失败"), failures),
         h("div", {}, h("dt", {}, "上次"), last))),
     warning);
-  return { root, arc, head, time, state, successes, failures, last, beatOk, beatFail, trace, warning, warningMessage: null, warningFailed: false };
+  return { root, arc, head, time, percent, progressBar, state, successes, failures, last, beatOk, beatFail, trace, warning, warningMessage: null, warningFailed: false };
 }
 
 function updateKeepAliveRow(row, tunnel) {
@@ -520,9 +521,11 @@ function updateKeepAliveRow(row, tunnel) {
     row.warningMessage = message;
     row.warningFailed = warningFailed;
   }
-  const total = Math.max(1, keep.intervalMs || 0);
+  const total = Math.max(0, keep.intervalMs || 0);
   const remaining = Math.min(total, Math.max(0, keep.nextInMs || 0));
-  const progress = state === "off" ? 0 : remaining / total;
+  // 已经过的比例递增：圆弧从顶部顺时针填满，小点与进度保持一致。
+  const progress = state === "off" || total === 0 ? 0 : 1 - remaining / total;
+  const percentage = Math.floor(progress * 100);
   const radius = 30;
   const circumference = 2 * Math.PI * radius;
   row.arc.setAttribute("stroke-dasharray", circumference.toFixed(1));
@@ -531,6 +534,9 @@ function updateKeepAliveRow(row, tunnel) {
   row.head.setAttribute("cx", (38 + radius * Math.cos(angle)).toFixed(1));
   row.head.setAttribute("cy", (38 + radius * Math.sin(angle)).toFixed(1));
   row.time.textContent = formatClock(remaining);
+  row.percent.textContent = `已过 ${percentage}%`;
+  row.progressBar.setAttribute("aria-valuenow", String(percentage));
+  row.progressBar.setAttribute("aria-valuetext", `本轮已过 ${percentage}%，距下次保活 ${formatClock(remaining)}`);
   // 剩余不足 6 秒时让倒计时闪烁，提示即将发出下一次请求。
   row.root.classList.toggle("due", state === "active" && remaining < 6000);
   row.successes.textContent = String(keep.successes || 0);
@@ -627,7 +633,7 @@ function tunnelCard(tunnel) {
   const running = ["starting", "listening"].includes(tunnel.status);
   const enter = !ui.entered.has(tunnel.id);
   ui.entered.add(tunnel.id);
-  return h("div", { class: `tunnel${enter ? " enter" : ""}`, "data-status": tunnel.status },
+  const card = h("div", { class: `tunnel${enter ? " enter" : ""}`, "data-status": tunnel.status },
     h("div", { class: "tunnel-head" },
       h("h3", {}, tunnel.resource.name || `资源 ${tunnel.resource.id}`),
       h("span", { class: `pill ${labels.tunnelClass[tunnel.status] || ""}` }, labels.tunnel[tunnel.status] || tunnel.status),
@@ -640,6 +646,9 @@ function tunnelCard(tunnel) {
       tunnel.failure && failure(tunnel),
       connections(tunnel),
       events(tunnel)));
+  // 轮询会重建卡片；负延迟接续页面时钟，避免循环动画每秒从起点重播。
+  card.style.setProperty("--ph", `${-(performance.now() % 14400)}ms`);
+  return card;
 }
 
 function credentials(tunnel) {
