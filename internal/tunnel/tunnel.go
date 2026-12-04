@@ -247,7 +247,7 @@ func (s *server) handle(client net.Conn, info connInfo) {
 		copyDirection(proxy, &traffic.up, client)
 		copyDone <- ReasonClient
 	}()
-	// 先结束的方向即关闭方；停止隧道会关闭两端，此时归为主动停止。
+	// 先记录结束方向再关闭两端，避免半关闭触发对端响应、抢先报告错误的关闭方。
 	reason := <-copyDone
 	if s.ctx.Err() != nil {
 		reason = ReasonStopped
@@ -317,10 +317,6 @@ func (s *server) handshake(proxy net.Conn, params secdb.Params) error {
 
 func copyDirection(dst net.Conn, counter *atomic.Int64, reader io.Reader) {
 	_, _ = io.Copy(countingWriter{writer: dst, counter: counter}, reader)
-	if halfCloser, ok := dst.(interface{ CloseWrite() error }); ok {
-		_ = halfCloser.CloseWrite()
-	}
-
 }
 
 // countingWriter 统计实际写出的字节数，供转发期间实时读取。
