@@ -6,7 +6,7 @@
 
 CI 与发布共用 `.github/workflows/ci.yml`，新增的验证应放在这个共用流程中。
 
-- **macOS 与 Linux 检查**（`ci.yml`）：PR、推送 `main`、手动运行时触发，也被发布流程复用。在 `macos-15`、`ubuntu-24.04-arm`（arm64）和 `macos-15-intel`、`ubuntu-24.04`（amd64）原生 runner 上分别确认系统与架构，执行全量测试、`race`、`vet`、`build` 及 `scripts/smoke_cli.py`，通过后打包。临时构建产物保留 7 天。
+- **macOS 与 Linux 检查**（`ci.yml`）：PR、推送 `main`、手动运行时触发，也被发布流程复用。在 `macos-26`、`ubuntu-24.04-arm`（arm64）和 `macos-15-intel`、`ubuntu-24.04`（amd64）原生 runner 上分别确认系统与架构，执行全量测试、`race`、`vet`、`build` 及 `scripts/smoke_cli.py`，通过后打包。临时构建产物保留 7 天。
 - **Windows 检查**（`ci.yml` 的 `check-windows`）：在 `windows-2025`（amd64）和 `windows-11-arm`（arm64）原生 runner 上确认运行架构，执行全量测试、`vet`、`build`，核对 `jumpdb version` 并运行 `scripts/smoke_install_windows.ps1`，然后打包为 zip。`race` 仅在 amd64 运行（Go 不支持 `windows/arm64` 的 `-race`）。不运行 `smoke_cli.py`：它依赖 `/bin/sh`、假 `curl` 与 macOS 行为。
 - **版本注入**：只有标签触发的运行才用 ldflags 把标签名注入 `internal/cli.version`，PR 与 `main` 构建保持 `dev`。标签名必须匹配 `^v[0-9A-Za-z.+-]+$`，构建后核对 `jumpdb version` 输出的版本与架构。
 - **发布**（`release.yml`）：推送 `v*` 标签触发。三个系统的双架构检查全部通过后，直接使用本次检查的六个压缩包，不重新构建；`install.sh` 与 `install.ps1` 从同一提交检出。先创建草稿并上传全部资产，成功后再公开。标签含 `-`（如 `v0.1.0-rc.1`）时标为预发布。
