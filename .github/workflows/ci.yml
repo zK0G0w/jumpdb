@@ -16,7 +16,7 @@ defaults:
 
 jobs:
   check:
-    name: macOS / ${{ matrix.arch }}
+    name: ${{ matrix.os }} / ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -24,10 +24,19 @@ jobs:
       matrix:
         include:
           - runner: macos-15
+            os: darwin
             arch: arm64
           - runner: macos-15-intel
+            os: darwin
             arch: amd64
+          - runner: ubuntu-24.04
+            os: linux
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            os: linux
+            arch: arm64
     env:
+      EXPECTED_OS: ${{ matrix.os }}
       EXPECTED_ARCH: ${{ matrix.arch }}
     steps:
       - name: 检出源码
@@ -42,7 +51,7 @@ jobs:
       - name: 确认原生运行架构
         run: |
           go version
-          test "$(go env GOOS)/$(go env GOARCH)" = "darwin/$EXPECTED_ARCH"
+          test "$(go env GOOS)/$(go env GOARCH)" = "$EXPECTED_OS/$EXPECTED_ARCH"
           python3 --version
       - name: 全量测试
         run: go test ./... -count=1
@@ -68,20 +77,20 @@ jobs:
             -o "$RUNNER_TEMP/package/jumpdb" ./cmd/jumpdb
           actual="$("$RUNNER_TEMP/package/jumpdb" version)"
           echo "$actual"
-          test "$actual" = "jumpdb $version (darwin/$EXPECTED_ARCH)"
+          test "$actual" = "jumpdb $version ($EXPECTED_OS/$EXPECTED_ARCH)"
       - name: CLI 本机合成验证
         run: python3 -I -B scripts/smoke_cli.py "$RUNNER_TEMP/package/jumpdb"
       - name: 打包已验证的二进制
         run: |
           mkdir -p dist
           cp README.md LICENSE "$RUNNER_TEMP/package/"
-          COPYFILE_DISABLE=1 tar -czf "dist/jumpdb-darwin-$EXPECTED_ARCH.tar.gz" \
+          COPYFILE_DISABLE=1 tar -czf "dist/jumpdb-$EXPECTED_OS-$EXPECTED_ARCH.tar.gz" \
             -C "$RUNNER_TEMP/package" jumpdb README.md LICENSE
       - name: 保存构建产物
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: jumpdb-darwin-${{ matrix.arch }}
-          path: dist/jumpdb-darwin-${{ matrix.arch }}.tar.gz
+          name: jumpdb-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/jumpdb-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -128,7 +137,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          # 版本注入规则与 macOS 任务一致。
+          # 版本注入规则与 macOS、Linux 任务一致。
           version=dev
           if [[ "$REF_TYPE" == tag ]]; then
             [[ "$REF_NAME" =~ ^v[0-9A-Za-z.+-]+$ ]] || { echo "标签名不符合版本格式" >&2; exit 1; }

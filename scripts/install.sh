@@ -20,20 +20,34 @@ fail() {
 	exit 1
 }
 
-detect_arch() {
-	[ "$(uname -s)" = Darwin ] || fail "仅支持 macOS"
+detect_platform() {
+	case "$(uname -s)" in
+	Darwin) platform=darwin ;;
+	Linux) platform=linux ;;
+	*) fail "仅支持 macOS 和 Linux" ;;
+	esac
 	case "$(uname -m)" in
-	arm64) echo arm64 ;;
-	x86_64)
+	arm64|aarch64) arch=arm64 ;;
+	x86_64|amd64)
+		arch=amd64
 		# 在 Rosetta 转译的终端中 uname 报告 x86_64，此时仍安装原生 arm64 版本。
-		if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
-			echo arm64
-		else
-			echo amd64
+		if [ "$platform" = darwin ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+			arch=arm64
 		fi
 		;;
 	*) fail "不支持的架构：$(uname -m)" ;;
 	esac
+	echo "$platform-$arch"
+}
+
+sha256() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum < "$1"
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 < "$1"
+	else
+		fail "未找到 sha256sum 或 shasum"
+	fi
 }
 
 # 输出二进制的版本；v0.0.1 等早于 version 命令的版本无法读取时输出第二个参数的提示文字。
@@ -75,8 +89,8 @@ main() {
 		base="https://github.com/$REPO/releases/download/$version"
 	fi
 	command -v curl >/dev/null 2>&1 || fail "未找到 curl"
-	arch="$(detect_arch)"
-	asset="jumpdb-darwin-$arch.tar.gz"
+	platform="$(detect_platform)"
+	asset="jumpdb-$platform.tar.gz"
 
 	work="$(mktemp -d)"
 	staged=""
@@ -89,8 +103,8 @@ main() {
 	curl -fsSL --proto =https --tlsv1.2 -o "$work/SHA256SUMS" "$base/SHA256SUMS" || fail "下载 SHA256SUMS 失败"
 	expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$work/SHA256SUMS")"
 	[ -n "$expected" ] || fail "SHA256SUMS 中缺少 $asset"
-	actual="$(shasum -a 256 "$work/$asset" | awk '{print $1}')"
-	[ "$expected" = "$actual" ] || fail "$asset 的 SHA-256 校验不一致，已停止安装"
+	actual="$(sha256 "$work/$asset")" || fail "无法计算 SHA-256"
+	[ "$expected" = "${actual%% *}" ] || fail "$asset 的 SHA-256 校验不一致，已停止安装"
 
 	mkdir "$work/extract"
 	tar -xzf "$work/$asset" -C "$work/extract" jumpdb || fail "解压 $asset 失败"
@@ -133,7 +147,7 @@ main() {
 	IFS=$old_ifs
 	if [ "$in_path" = no ]; then
 		echo
-		echo "注意：$install_dir 不在 PATH 中。可在 ~/.zshrc 中加入下面一行，然后重新打开终端："
+		echo "注意：$install_dir 不在 PATH 中。可在 shell 配置文件（如 ~/.bashrc 或 ~/.zshrc）中加入下面一行，然后重新打开终端："
 		echo "  export PATH=\"$install_dir:\$PATH\""
 	fi
 	resolved="$(command -v jumpdb 2>/dev/null || true)"

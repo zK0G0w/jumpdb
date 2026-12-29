@@ -1,4 +1,4 @@
-"""仅用临时 HOME、合成凭据和回环服务验证构建后的 macOS CLI。"""
+"""仅用临时 HOME、合成凭据和回环服务验证 macOS 和 Linux CLI。"""
 
 import hashlib
 import json
@@ -232,8 +232,8 @@ cp "$source" "$output"
 
 FAKE_UNAME = """#!/bin/sh
 case "$1" in
-  -s) echo Darwin ;;
-  -m) echo sparc64 ;;
+  -s) echo "$FAKE_OS" ;;
+  -m) echo "$FAKE_ARCH" ;;
 esac
 """
 
@@ -244,9 +244,9 @@ def write_executable(path, content):
     path.chmod(0o755)
 
 
-def host_arch():
-    machine = subprocess.run(["uname", "-m"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
-    return {"arm64": "arm64", "x86_64": "amd64"}[machine]
+def host_asset():
+    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64"}[os.uname().machine]
+    return f"jumpdb-{sys.platform}-{arch}.tar.gz"
 
 
 def make_release(directory, binary, corrupt=False):
@@ -257,8 +257,9 @@ def make_release(directory, binary, corrupt=False):
     (staging / "jumpdb").write_bytes(Path(binary).read_bytes())
     (staging / "jumpdb").chmod(0o755)
     (staging / "README.md").write_text("fixture\n")
-    asset = f"jumpdb-darwin-{host_arch()}.tar.gz"
-    subprocess.run(["tar", "-czf", str(directory / asset), "-C", str(staging), "jumpdb", "README.md"],
+    (staging / "LICENSE").write_text("fixture\n")
+    asset = host_asset()
+    subprocess.run(["tar", "-czf", str(directory / asset), "-C", str(staging), "jumpdb", "README.md", "LICENSE"],
                    check=True, env={**os.environ, "COPYFILE_DISABLE": "1"})
     digest = hashlib.sha256((directory / asset).read_bytes()).hexdigest()
     if corrupt:
@@ -272,7 +273,7 @@ def run_install(home, fake_bin, path_entries, extra_env=None):
         "FAKE_RELEASES": str(home / "releases"), "FAKE_CURL_LOG": str(home / "curl.log"),
         # 真实终端是 UTF-8：macOS 自带 /bin/sh 在此 locale 下会把 "$var（" 的全角字节并入变量名，
         # 干净环境（C locale）不会暴露，所以默认用 UTF-8 locale 运行。
-        "LANG": "en_US.UTF-8",
+        "LANG": "en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8",
         **(extra_env or {}),
     }
     return subprocess.run(["/bin/sh", str(INSTALL_SCRIPT)], env=env, stdin=subprocess.DEVNULL,
@@ -309,7 +310,7 @@ def check_install(binary):
         require(f"已安装 {target}：{expected_version}" in output, "首次安装未报告版本")
         require("不在 PATH 中" in output and f'export PATH="{default_dir}:$PATH"' in output, "缺少 PATH 提示")
         require(not (home / ".zshrc").exists() and not (home / ".config").exists(), "安装脚本改动了 shell 或 jumpdb 配置")
-        require((home / "curl.log").read_text().splitlines()[0].startswith(RELEASES_PREFIX + "latest/download/"), "默认未从最新稳定版下载")
+        require((home / "curl.log").read_text().splitlines()[0] == RELEASES_PREFIX + "latest/download/" + host_asset(), "默认未下载本机稳定版")
 
         # 覆盖不支持 version 命令的旧二进制，并指定版本下载。
         write_executable(target, "#!/bin/sh\nexit 2\n")
@@ -359,19 +360,25 @@ def check_install(binary):
         result = run_install(home, fake_bin, [], {"JUMPDB_VERSION": "v0.0.0-smoke", "JUMPDB_INSTALL_DIR": str(custom) + "/"})
         require(result.returncode == 0 and (custom / "jumpdb").read_bytes() == binary_bytes, "自定义安装目录失败")
 
-        # 参数校验与不支持的架构在下载前即停止。
+        # 不存在的版本、非法参数和不支持的平台。
         for extra, message in [
             ({"JUMPDB_VERSION": "0.1.0"}, "v 开头"),
             ({"JUMPDB_VERSION": "v0.1.0/../x"}, "不允许的字符"),
-            ({"JUMPDB_VERSION": "v9.9.9"}, "下载 jumpdb-darwin-"),
+            ({"JUMPDB_VERSION": "v9.9.9"}, "下载 " + host_asset()),
             ({"JUMPDB_INSTALL_DIR": "relative/bin"}, "绝对路径"),
         ]:
             result = run_install(home, fake_bin, [], extra)
             require(result.returncode == 1 and message in result.stderr.decode(), f"未拒绝 {extra}")
-        uname_bin = home / "unamebin"
-        write_executable(uname_bin / "uname", FAKE_UNAME)
-        result = run_install(home, fake_bin, [], {"PATH": f"{uname_bin}:{fake_bin}:/usr/bin:/bin:/usr/sbin"})
-        require(result.returncode == 1 and "不支持的架构：sparc64" in result.stderr.decode(), "未拒绝不支持的架构")
+        write_executable(fake_bin / "uname", FAKE_UNAME)
+        (home / "curl.log").unlink()
+        for system, machine, message in [
+            ("Darwin", "sparc64", "不支持的架构"),
+            ("Linux", "armv7l", "不支持的架构"),
+            ("FreeBSD", "x86_64", "仅支持 macOS 和 Linux"),
+        ]:
+            result = run_install(home, fake_bin, [], {"FAKE_OS": system, "FAKE_ARCH": machine})
+            require(result.returncode == 1 and message in result.stderr.decode(), "未拒绝不支持的平台")
+            require(not (home / "curl.log").exists(), "不支持的平台仍然发起下载")
 
 
 def main():

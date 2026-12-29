@@ -16,7 +16,7 @@
 | `internal/secdb` | 连接参数解码（AES-128-CBC） |
 | `internal/tunnel` | 本机 TCP 隧道、代理握手与转发 |
 | `internal/ui` | 本地 Web 控制页（`go:embed` 原生前端） |
-| `scripts/install.sh` | macOS 用户安装脚本，作为 Release 资产分发 |
+| `scripts/install.sh` | macOS 和 Linux 用户安装脚本，作为 Release 资产分发 |
 | `scripts/install.ps1` | Windows 用户安装脚本，作为 Release 资产分发；必须是纯 ASCII，提示为英文 |
 
 CLI 与协议逻辑分开；核心优先使用 Go 标准库，只为实际需求引入依赖。
@@ -37,8 +37,9 @@ GOOS=darwin GOARCH=amd64 go build -o /tmp/jumpdb-darwin-amd64 ./cmd/jumpdb
 GOOS=windows GOARCH=amd64 go vet ./...
 GOOS=windows GOARCH=arm64 go vet ./...
 
-# 实际二进制的合成 smoke；只能在本机架构上运行，仅适用于 macOS
-python3 -I -B scripts/smoke_cli.py /tmp/jumpdb-darwin-arm64
+# macOS 和 Linux：用本机二进制运行合成 smoke
+CGO_ENABLED=0 go build -trimpath -o /tmp/jumpdb ./cmd/jumpdb
+python3 -I -B scripts/smoke_cli.py /tmp/jumpdb
 ```
 
 本地构建的 `jumpdb version` 显示 `dev`。需要模拟发布版本时，与 CI 一样用 ldflags 注入：
@@ -60,14 +61,14 @@ CGO_ENABLED=0 go build -trimpath \
 
 ## smoke_cli.py
 
-`scripts/smoke_cli.py` 用临时 HOME、伪终端和回环服务运行实际二进制，覆盖：
+`scripts/smoke_cli.py` 在 macOS 和 Linux 上用临时 HOME、伪终端和回环服务运行实际二进制，覆盖：
 
 - 隐藏录入、更新、重新录入，取消录入时不保存及终端状态恢复；
 - 参数错误、非终端输入拒绝、端口占用、门户探测失败、`SIGINT` 与端口重绑；
 - `ui --no-open` 的令牌与 `Host` 校验及 `SIGINT` 退出；
 - `install.sh`：以 UTF-8 locale 运行（macOS `/bin/sh` 在该 locale 下会把 `$var` 后紧跟的全角字符并入变量名，C locale 不暴露），语法检查，首次安装、覆盖不支持 `version` 的旧版、指定版本、自定义目录，校验和不一致或新文件无法运行时不安装、保留原文件且不留临时文件，安装不支持 `version` 的旧版时标为版本未知，`PATH` 缺失提示（含尾斜杠与符号链接条目不误判）与冲突警告，非法参数与不支持的架构。
 
-Windows 不运行 `smoke_cli.py`，`install.ps1` 由下一节的脚本覆盖。
+安装测试按本机系统和架构生成假发布包，检查默认下载的文件名以及不支持的系统和架构在下载前失败。Windows 不运行 `smoke_cli.py`，`install.ps1` 由下一节的脚本覆盖。
 
 脚本中的合成门户只触发 TLS 失败或等待，不证明 HTTPS 会话成功；完整的会话申请与代理转发由 Go 集成测试覆盖。
 

@@ -2,7 +2,7 @@
 
 通过堡垒机授权会话，把远端 MySQL 连接到本机。
 
-`jumpdb` 是面向 macOS 和 Windows 的轻量 Go CLI。你在门户正常登录并录入授权 Token 后，它负责申请运维会话、解密连接参数，并在 `127.0.0.1` 提供 TCP 隧道；数据库登录和查询仍由你选择的客户端完成。
+`jumpdb` 是面向 macOS、Linux 和 Windows 的轻量 Go CLI。你在门户正常登录并录入授权 Token 后，它负责申请运维会话、解密连接参数，并在 `127.0.0.1` 提供 TCP 隧道；数据库登录和查询仍由你选择的客户端完成。
 
 [安装](#安装) · [快速开始](#快速开始) · [使用说明](#使用说明) · [支持范围](#支持范围) · [文档与开发](#文档与开发)
 
@@ -11,23 +11,25 @@
 - **终端直连**：指定资源 ID 和本地端口，启动一个隧道。
 - **本地控制页**：保存常用资源、同时管理多个隧道，查看连接阶段、流量和保活状态。
 - **不绑定客户端品牌**：提供标准 TCP 入口，不依赖 DBX、Navicat 等客户端的私有接口；各客户端的实测范围见[支持范围](#支持范围)。
-- **独立运行**：macOS Apple Silicon / Intel、Windows x64 / ARM64 均有发布包，运行时不依赖 Python 或外部脚本。
+- **独立运行**：macOS Apple Silicon / Intel、Linux 和 Windows x64 / ARM64 均有发布包，运行时不依赖 Python 或外部脚本。
 
 > **使用前提**：这不是通用的堡垒机客户端。你的环境必须兼容本项目的[会话与代理协议](docs/protocol.md)，并且你已获准访问目标资源。请从所在环境的授权管理方取得 HTTPS 门户地址、两把协议密钥、授权 Token 和资源 ID；仓库不提供这些信息，也不替代网页登录或资源授权。
 
 ## 安装
 
-### macOS
+### macOS 和 Linux
 
 ```bash
 curl -fsSL https://github.com/zK0G0w/jumpdb/releases/latest/download/install.sh | sh
 ```
 
-自动识别 Apple Silicon / Intel，下载最新稳定版并校验 SHA-256，安装到 `~/.local/bin/jumpdb`。不使用 `sudo`，不修改 shell 配置。如提示找不到 `jumpdb`，将以下内容加入 `~/.zshrc` 后重新打开终端：
+自动识别系统与架构，下载最新稳定版并校验 SHA-256，安装到 `~/.local/bin/jumpdb`。不使用 `sudo`，不修改 shell 配置。如提示找不到 `jumpdb`，将以下内容加入 `~/.bashrc` 或 `~/.zshrc` 后重新打开终端：
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+Linux 需安装系统 CA 根证书、`curl`、`tar`、`gzip`、`awk` 及 `sha256sum` 或 `shasum`。在 WSL 2 终端中使用上述 Linux 命令，注意[配置权限和跨系统访问](docs/installation.md#wsl-2)。
 
 ### Windows
 
@@ -57,7 +59,7 @@ irm https://github.com/zK0G0w/jumpdb/releases/latest/download/install.ps1 | iex
 jumpdb ui
 ```
 
-浏览器会自动打开本机页面。首次使用时在页面完成配置，添加资源 ID、别名和本地端口，再启动隧道。可以同时运行多个隧道；单个隧道失败不会停止其他隧道。
+默认尝试打开本机浏览器。Linux 桌面使用 `xdg-open`；没有桌面时可用 `jumpdb ui --no-open`，按终端提示在本机浏览器中打开地址。首次使用时在页面完成配置，添加资源 ID、别名和本地端口，再启动隧道。可以同时运行多个隧道；单个隧道失败不会停止其他隧道。
 
 如果只想使用终端：
 
@@ -102,7 +104,7 @@ jumpdb connect --id 856      # 856 是示例，请替换为你的资源 ID
 
 配置默认保存在 `~/.config/jumpdb/config.json`，Windows 对应 `%USERPROFILE%\.config\jumpdb\config.json`。若设置了绝对路径的 `XDG_CONFIG_HOME`，则使用该目录下的 `jumpdb/config.json`。
 
-配置是**明文文件，不是加密保险库**。macOS 使用目录 `0700`、文件 `0600`；Windows 不检查或设置 ACL，保护依赖用户目录权限。若使用其他用户也能访问的自定义目录，配置不再受到私有用户目录的保护。请妥善保护配置及其备份，不要上传仓库。
+配置是**明文文件，不是加密保险库**。macOS 和 Linux 使用目录 `0700`、文件 `0600`；Windows 不检查或设置 ACL，保护依赖用户目录权限。若使用其他用户也能访问的自定义目录，配置不再受到私有用户目录的保护。请妥善保护配置及其备份，不要上传仓库。
 
 控制页只监听 `127.0.0.1` 随机端口，地址含每次运行生成的访问令牌，请勿分享。页面支持跟随系统、浅色和深色外观，需要 Safari 17.5、Chrome 123、Firefox 120 或更新版本。连接观测数据仅保存在内存，退出即清空。
 
@@ -120,6 +122,7 @@ jumpdb connect --id 856      # 856 是示例，请替换为你的资源 ID
 | 数据库类型 | 仅支持 MySQL；初始会话不是 MySQL 时拒绝连接 |
 | macOS Apple Silicon | 已使用 DBX 完成真实登录，控制页连接与查询已验证 |
 | macOS Intel | 原生 CI 合成检查通过，尚未进行真实门户联调 |
+| Linux x64 / ARM64 | 已通过容器合成测试和安装脚本 smoke；真实门户登录与 WSL 2 未实测 |
 | Windows x64 / ARM64 | 两种架构实机的 `ui` / `connect` 真实登录已获维护者确认；所用客户端未单独记录 |
 | Windows 快速安装 | 已有实机安装并运行的确认，具体版本与架构未单独记录 |
 | macOS 快速安装 | 合成 smoke 通过；修复版经 Release 一键安装尚未实机复验 |
